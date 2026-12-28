@@ -112,6 +112,9 @@ def smoke(base: Path):
             page.goto(home + "#" + app.KEY)
             click("创作")
             click("填入示例")
+            # Low-memory hosts default to 512; the mask conflict needs a larger recipe.
+            choice.select_option("768×768")
+            expect(choice).to_have_value("768×768")
             save_recipe("整图大画幅")
             with page.expect_file_chooser() as pick:
                 click("导入参考图")
@@ -297,6 +300,7 @@ def smoke(base: Path):
             page.locator(".taskHeading").wait_for()
             assert not page.locator(".flowLaunch").count()
             click("创作")
+            choice.select_option("768×768")
             draft.fill("a new landscape")
             click("配方")
             select_recipe("保留配色")
