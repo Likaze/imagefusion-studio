@@ -50,6 +50,20 @@ class Release(unittest.TestCase):
         self.enterContext(patch.object(app, "MODELS", self.base / "models"))
         app.prepare()
 
+    def test_gallery_connection_closes_after_commit_and_rollback(self):
+        with app.db() as saved:
+            saved.execute("INSERT INTO art VALUES ('saved.png', '{}')")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            saved.execute("SELECT 1")
+        with self.assertRaisesRegex(ValueError, "abort"):
+            with app.db() as aborted:
+                aborted.execute("INSERT INTO art VALUES ('aborted.png', '{}')")
+                raise ValueError("abort")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            aborted.execute("SELECT 1")
+        with app.db() as check:
+            self.assertEqual(check.execute("SELECT file FROM art").fetchall(), [("saved.png",)])
+
     def test_mix_store_and_favorite(self):
         first = composite.save(png(), self.base / "output", app.db)
         second = composite.save(png(), self.base / "output", app.db)

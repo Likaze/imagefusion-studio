@@ -3,6 +3,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import base64
+from contextlib import closing, contextmanager
 import json
 import os
 import re
@@ -202,8 +203,11 @@ class Cancel(Exception):
     pass
 
 
+@contextmanager
 def db():
-    return sqlite3.connect(BASE / "gallery.db")
+    # sqlite3 handles transactions on exit, but Windows needs the handle closed too.
+    with closing(sqlite3.connect(BASE / "gallery.db")) as conn, conn:
+        yield conn
 
 
 def prepare():
