@@ -1,0 +1,9 @@
+data/
+node_modules/
+python/
+*.zip
+__pycache__/
+*.pyc
+*.safetensors
+*.pth
+.ruff_cache/

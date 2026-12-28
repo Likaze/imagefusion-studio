@@ -1,0 +1,19 @@
+{
+  "title": "从图提词 · WD ViT v3",
+  "precision": "INT8 · 本地 CPU",
+  "source": "https://huggingface.co/Bloodvarth/atelier-models",
+  "files": [
+    {
+      "file": "tagger/wd-vit-tagger-v3-int8.onnx",
+      "size": 98830224,
+      "sha256": "6fd2bc29c3d5f936637939cc17fae45f35e70c83393db7d4d5be95c652cbb191",
+      "url": "https://huggingface.co/Bloodvarth/atelier-models/resolve/afad8436b0afee79d3ea0d5b3ea111a6b1e715ea/tagger/wd-vit-tagger-v3-int8.onnx"
+    },
+    {
+      "file": "tagger/selected_tags.csv",
+      "size": 308468,
+      "sha256": "298633d94d0031d2081c0893f29c82eab7f0df00b08483ba8f29d1e979441217",
+      "url": "https://huggingface.co/SmilingWolf/wd-vit-tagger-v3/resolve/7f6b584d0bd3f55c4531f14ba3d4761b2bccdc0f/selected_tags.csv"
+    }
+  ]
+}

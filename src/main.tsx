@@ -1,0 +1,3004 @@
+import {
+  WorkflowDialog,
+  ModeChoice,
+  defaults,
+  type Tuning,
+  type FlowDraft,
+  type Engine,
+} from "./Workflow";
+import { Words } from "./Words";
+import { Pick, type Pair } from "./Pick";
+import { Workflow, Bookmark, Layers2 } from "lucide-react";
+import { Presets, type Recipe } from "./Presets";
+import { LocalEdit, MaskDraft } from "./LocalEdit";
+import { Brush } from "lucide-react";
+import { Looks, Reader, Mixer, Layer, LibraryHints } from "./assist";
+import { styles, compose } from "./styles";
+import { useState, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Aperture,
+  ArrowRight,
+  ChevronRight,
+  ChevronsLeftRight,
+  Check,
+  CircleHelp,
+  CloudDownload,
+  Columns2,
+  Cpu,
+  Download,
+  FileImage,
+  FolderOpen,
+  ImagePlus,
+  Images,
+  Layers,
+  LoaderCircle,
+  Minus,
+  Plus,
+  Power,
+  RefreshCw,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  Scan,
+  WandSparkles,
+  X,
+  Zap,
+  Sun,
+  Moon,
+  Palette,
+  ScanText,
+  Archive,
+  SlidersHorizontal,
+  ChevronDown,
+  Star,
+  Copy,
+} from "lucide-react";
+type Key = "tagger" | "fast" | "detail" | "anime" | "krea";
+type Page = "enhance" | "create" | "models" | "gallery";
+type Dialog =
+  | Key
+  | "replaceRef"
+  | "runtime"
+  | "settings"
+  | "help"
+  | "exit"
+  | "offline"
+  | null;
+type Pic = { src: string; name: string; w: number; h: number; local?: string };
+type Model = {
+  title: string;
+  precision: string;
+  source: string;
+  ready: boolean;
+  files: { file: string; size: number; sha256: string }[];
+};
+type Entry = {
+  refine?: boolean;
+  origin?: string;
+  tuning?: Tuning;
+  seconds?: number;
+  masked?: boolean;
+  compact?: boolean;
+  rescue?: boolean;
+  group?: string;
+  style?: number;
+  draft?: string;
+  lighting?: boolean;
+  denoise?: number;
+  negative?: string;
+  star?: boolean;
+  layers?: Layer[];
+  inputSize?: number[];
+  file: string;
+  key: Key | "mix";
+  seed: number;
+  prompt?: string;
+  shape?: number[];
+  scale?: number;
+  lora?: string;
+  strength?: number;
+};
+type RunStat = {
+  version: string;
+  key: Key;
+  mode: string;
+  duration: number;
+  completed: number;
+  state: string;
+  gpuSamples: number;
+  samples: number;
+  ramPeak?: number;
+  vramPeak?: number;
+  retry: boolean;
+  started: number;
+};
+type Status = {
+  runs: RunStat[];
+  pro: boolean;
+  compact: boolean;
+  diagnostics: null | {
+    cuda: string;
+    gpu: string;
+    torch: string;
+    sm: string;
+    missing: Record<string, string[]>;
+  };
+  plans: Record<
+    Key | "runtime",
+    { download: number; resume: number; required: number; problem: string }
+  >;
+  dark: boolean;
+  runtime: boolean;
+  hardware: {
+    gpu: string;
+    vram: number;
+    vfree: number;
+    ram: number;
+    free: number;
+    disk: number;
+    windows: boolean;
+  };
+  packs: Record<Key, Model>;
+  gallery: Entry[];
+  loras: string[];
+  loraSizes: Record<string, number>;
+  hints: LibraryHints;
+};
+type Job = {
+  withModel?: Key;
+  files?: string[];
+  state: string;
+  label: string;
+  action?: string;
+  key?: Key | "runtime";
+  file?: string;
+  done?: number;
+  total?: number;
+  id?: string;
+};
+const pages = [
+  ["enhance", "增强", Scan],
+  ["create", "创作", WandSparkles],
+  ["models", "模型", Layers],
+  ["gallery", "作品", Images],
+] as const;
+const example: Pic = {
+  src: "before.png",
+  name: "夏夜花火.png",
+  w: 768,
+  h: 517,
+};
+const exampleResult: Pic = {
+  src: "after.png",
+  name: "夏夜花火-2x.png",
+  w: 1536,
+  h: 1034,
+};
+const token = location.hash.slice(1) || sessionStorage.getItem("mica") || "";
+if (location.hash) {
+  sessionStorage.setItem("mica", token);
+  history.replaceState(null, "", location.pathname);
+}
+// The local desktop owner watches the lifetime of this response. It works
+// when a background tab throttles timers or Edge hands off to another process.
+function keepWindow() {
+  let ctrl: AbortController | undefined,
+    timer = 0,
+    paused = false;
+  async function connect() {
+    if (paused || !token) return;
+    const c = (ctrl = new AbortController());
+    try {
+      const res = await fetch("/window", {
+        headers: { "X-Mica": token },
+        signal: c.signal,
+        cache: "no-store",
+      });
+      if (!res.ok || res.status === 204 || !res.body) return;
+      const reader = res.body.getReader();
+      while (!(await reader.read()).done) {}
+    } catch {}
+    if (!paused && !c.signal.aborted) timer = window.setTimeout(connect, 400);
+  }
+  function leave() {
+    paused = true;
+    window.clearTimeout(timer);
+    ctrl?.abort();
+  }
+  window.addEventListener("pagehide", leave);
+  window.addEventListener("pageshow", () => {
+    if (paused) {
+      paused = false;
+      void connect();
+    }
+  });
+  void connect();
+  return leave;
+}
+const releaseWindow = keepWindow();
+const fmt = (n: number) =>
+  n > 1e9 ? (n / 1e9).toFixed(2) + " GB" : (n / 1e6).toFixed(1) + " MB";
+const size = (m: Model) => fmt(m.files.reduce((a, b) => a + b.size, 0));
+const gib = (n: number) => (n ? (n / 1073741824).toFixed(1) + " GB" : "未识别");
+const desc = {
+  tagger: "从插画推测标签，单独运行，不占用显卡推理引擎",
+  fast: "动漫线条与色块，优先保留原画",
+  detail: "补全细节，可能改变五官或纹理",
+  anime: "二次元绘画，支持参考图和 LoRA",
+  krea: "仅文生图，8 GB 显存下尚未验证",
+};
+async function api(path: string, body?: unknown) {
+  const res = await fetch("/" + path, {
+    headers: {
+      "X-Mica": token,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    method: body ? "POST" : "GET",
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok)
+    throw Error((await res.json()).error || "请重新运行 Start.cmd 打开工作室");
+  return res;
+}
+async function call(path: string, data?: unknown) {
+  return (await api(path, data)).json();
+}
+async function picture(src: string, name: string): Promise<Pic> {
+  let im = new Image();
+  im.src = src;
+  await im.decode();
+  return { src, name, w: im.naturalWidth, h: im.naturalHeight };
+}
+async function output(file: string): Promise<Pic> {
+  const blob = await (await api("output/" + file)).blob();
+  const src = URL.createObjectURL(blob);
+  try {
+    return { ...(await picture(src, file)), local: file };
+  } catch (e) {
+    URL.revokeObjectURL(src);
+    throw e;
+  }
+}
+function asPNG(pic: Pic, white = false, crop?: number[]) {
+  const im = new Image();
+  im.src = pic.src;
+  return im.decode().then(() => {
+    let canvas = document.createElement("canvas");
+    canvas.width = crop?.[0] ?? pic.w;
+    canvas.height = crop?.[1] ?? pic.h;
+    const ctx = canvas.getContext("2d")!;
+    if (white) {
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    const f = Math.max(canvas.width / pic.w, canvas.height / pic.h);
+    ctx.drawImage(
+      im,
+      (canvas.width - pic.w * f) / 2,
+      (canvas.height - pic.h * f) / 2,
+      pic.w * f,
+      pic.h * f,
+    );
+    return new Promise<Blob>((ok, fail) =>
+      canvas.toBlob((b) => {
+        canvas.width = canvas.height = 0;
+        if (b) ok(b);
+        else fail(Error("图片转换失败"));
+      }, "image/png"),
+    );
+  });
+}
+async function stage(pic: Pic, white = false, crop?: number[]) {
+  return stageBlob(await asPNG(pic, white, crop));
+}
+async function stageBlob(body: Blob) {
+  const r = await fetch("/stage", {
+    method: "POST",
+    headers: { "X-Mica": token },
+    body,
+  });
+  const j = await r.json();
+  if (!r.ok) throw Error(j.error || "暂存失败");
+  return j.id;
+}
+async function batchZip(id: string) {
+  const src = URL.createObjectURL(await (await api("batch/" + id)).blob());
+  const a = document.createElement("a");
+  a.href = src;
+  a.download = "ImageFusion-" + id + ".zip";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(src), 30000);
+}
+function exceeds(p: Pic, k: Key, n: number) {
+  const w = Math.round(p.w * n),
+    h = Math.round(p.h * n);
+  return w * h > (k === "detail" ? 5000000 : 10000000) || Math.max(w, h) > 5000;
+}
+// Bound large decodes. Only the small thumbnail URL stays in the gallery.
+let previewLoads = 0;
+const previews: Array<() => void> = [];
+async function thumbnail(file: string, signal: AbortSignal) {
+  if (previewLoads >= 2)
+    await new Promise<void>((resolve) => previews.push(resolve));
+  previewLoads++;
+  try {
+    signal.throwIfAborted();
+    const res = await fetch("/output/" + file, {
+      headers: { "X-Mica": token },
+      signal,
+    });
+    if (!res.ok) throw Error("图片不可用");
+    const raw = await res.blob();
+    const header = new DataView(await raw.slice(16, 24).arrayBuffer());
+    const w = header.getUint32(0),
+      h = header.getUint32(4),
+      k = Math.min(1, 448 / Math.max(w, h));
+    if (!w || !h || w * h > 10000000) throw Error("图片过大");
+    if (k === 1) return raw;
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * k));
+    c.height = Math.max(1, Math.round(h * k));
+    const bitmap = await createImageBitmap(raw, {
+      resizeWidth: c.width,
+      resizeHeight: c.height,
+      resizeQuality: "medium",
+    });
+    try {
+      signal.throwIfAborted();
+      c.getContext("2d")!.drawImage(bitmap, 0, 0);
+      return await new Promise<Blob>((resolve, reject) =>
+        c.toBlob(
+          (b) => (b ? resolve(b) : reject(Error("缩略图生成失败"))),
+          "image/webp",
+          0.85,
+        ),
+      );
+    } finally {
+      bitmap.close();
+      c.width = c.height = 0;
+    }
+  } finally {
+    previewLoads--;
+    previews.shift()?.();
+  }
+}
+function Thumbnail({ file }: { file: string }) {
+  const [url, set] = useState("");
+  useEffect(() => {
+    let off = false,
+      src = "";
+    const controller = new AbortController();
+    const el = document.getElementById(file)!;
+    const io = new IntersectionObserver(async (entries) => {
+      if (entries[0].isIntersecting) {
+        io.disconnect();
+        try {
+          const blob = await thumbnail(file, controller.signal);
+          if (!off) {
+            src = URL.createObjectURL(blob);
+            set(src);
+          }
+        } catch {}
+      }
+    });
+    io.observe(el);
+    return () => {
+      off = true;
+      controller.abort();
+      io.disconnect();
+      if (src) URL.revokeObjectURL(src);
+    };
+  }, [file]);
+  return <div id={file}>{url && <img src={url} />}</div>;
+}
+function useHoldOriginal(enabled: boolean) {
+  const [hold, setHold] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    const up = () => setHold(false);
+    const down = (e: KeyboardEvent) => {
+      if (
+        e.code === "Space" &&
+        !(e.target as Element).closest(
+          "button,input,select,summary,textarea,a",
+        ) &&
+        !document.querySelector(".overlay,dialog[open]")
+      ) {
+        e.preventDefault();
+        setHold(true);
+      }
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", up);
+    };
+  }, [enabled]);
+  return enabled && hold;
+}
+
+// Keep both images mounted at the same scale, including while switching.
+function CreatedImage({ art, reference }: { art: Pic; reference: Pic | null }) {
+  const held = useHoldOriginal(!!reference);
+  const [pressed, press] = useState(false);
+  useEffect(() => {
+    const release = () => press(false);
+    window.addEventListener("blur", release);
+    return () => window.removeEventListener("blur", release);
+  }, []);
+  const showSource = !!reference && (held || pressed);
+  return (
+    <div
+      className={"crop createdImage" + (reference ? " comparable" : "")}
+      style={{
+        aspectRatio: art.w / art.h,
+        width: "min(97%, " + art.w + "px, " + (97 * art.w) / art.h + "cqh)",
+      }}
+      onPointerDown={(e) => {
+        if (!reference || !e.isPrimary || e.button !== 0) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        press(true);
+      }}
+      onPointerUp={() => press(false)}
+      onLostPointerCapture={() => press(false)}
+      onPointerCancel={() => press(false)}
+    >
+      <img src={art.src} draggable={false} alt="生成结果" />
+      {reference && (
+        <img
+          src={reference.src}
+          alt="重绘前"
+          draggable={false}
+          style={{ visibility: showSource ? "visible" : "hidden" }}
+        />
+      )}
+      {showSource && <span className="tag l">参考图</span>}
+    </div>
+  );
+}
+function Canvas({
+  before,
+  after,
+  sample,
+  change,
+}: {
+  before: Pic;
+  after: Pic | null;
+  sample: boolean;
+  change: () => void;
+}) {
+  const [pos, setPos] = useState(sample ? 51 : 43),
+    [zoom, setZoom] = useState(1),
+    [split, setSplit] = useState(true);
+  const [pan, setPan] = useState([0, 0]),
+    area = useRef<HTMLDivElement>(null);
+  const drag = useRef<number[] | null>(null);
+  function reset() {
+    setZoom(1);
+    setPan([0, 0]);
+  }
+  useEffect(() => {
+    reset();
+    setPos(sample ? 51 : 43);
+    setSplit(true);
+  }, [before.src, after?.src, sample]);
+  function move(e: React.PointerEvent) {
+    if (!area.current || !drag.current) return;
+    let box = area.current.getBoundingClientRect(),
+      [x, y, a, b] = drag.current;
+    if (drag.current.length && zoom > 1) {
+      const limit = (n: number, l: number) => Math.min(l, Math.max(-l, n));
+      setPan([
+        limit(a + e.clientX - x, (box.width * (zoom - 1)) / 2),
+        limit(b + e.clientY - y, (box.height * (zoom - 1)) / 2),
+      ]);
+    } else if (split && after)
+      setPos(
+        Math.max(1, Math.min(99, (100 * (e.clientX - box.left)) / box.width)),
+      );
+  }
+  const hold = useHoldOriginal(!!after);
+  const compare = !!after && split && !hold;
+  const transform =
+    "translate(" + pan[0] + "px," + pan[1] + "px) scale(" + zoom + ")";
+  return (
+    <>
+      <div className="viewport">
+        <div
+          ref={area}
+          className={
+            "frame " + (compare ? "split " : "") + (zoom > 1 ? "pan" : "")
+          }
+          style={{
+            aspectRatio: before.w / before.h,
+            width: "min(100%, " + (100 * before.w) / before.h + "cqh)",
+          }}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            drag.current =
+              zoom > 1 && !(e.target as Element).closest(".divider")
+                ? [e.clientX, e.clientY, ...pan]
+                : [];
+            move(e);
+          }}
+          onPointerMove={move}
+          onLostPointerCapture={() => (drag.current = null)}
+          onPointerUp={() => (drag.current = null)}
+        >
+          <img
+            style={{ transform }}
+            draggable={false}
+            src={hold ? before.src : after?.src || before.src}
+          />
+          {compare && (
+            <>
+              <div
+                className="absolute inset-0"
+                style={{ clipPath: "inset(0 " + (100 - pos) + "% 0 0)" }}
+              >
+                <img style={{ transform }} draggable={false} src={before.src} />
+              </div>
+              <span className="tag l">{sample ? "输入图" : "原图"}</span>
+              <span className="tag r">{sample ? "超分 2×" : "增强后"}</span>
+              <div
+                className="divider"
+                role="slider"
+                tabIndex={0}
+                aria-label="对比滑块"
+                aria-valuenow={Math.round(pos)}
+                aria-valuemin={1}
+                aria-valuemax={99}
+                onKeyDown={(e) => {
+                  if (e.key.startsWith("Arrow"))
+                    setPos(
+                      Math.max(
+                        1,
+                        Math.min(99, pos + (e.key === "ArrowLeft" ? -3 : 3)),
+                      ),
+                    );
+                }}
+                style={{ left: pos + "%" }}
+              >
+                <span>
+                  <ChevronsLeftRight size={18} />
+                </span>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="dock">
+        <button
+          aria-label="缩小"
+          disabled={zoom === 1}
+          onClick={() => {
+            reset();
+            setZoom(Math.max(1, zoom - 0.5));
+          }}
+        >
+          <Minus />
+        </button>
+        <button onClick={reset}>{zoom === 1 ? "适应" : zoom + "×"}</button>
+        <button
+          aria-label="放大"
+          disabled={zoom >= 4}
+          onClick={() => setZoom(zoom + 0.5)}
+        >
+          <Plus />
+        </button>
+        <i />
+        <button
+          onClick={() => setSplit(!split)}
+          className={compare ? "on" : ""}
+          disabled={!after}
+        >
+          <Columns2 /> 对比
+        </button>
+        <i />
+        <button onClick={change}>
+          <ImagePlus /> 换图
+        </button>
+      </div>
+    </>
+  );
+}
+function artLabel(h: Entry, st: Status) {
+  return h.key === "mix"
+    ? "局部合成"
+    : h.refine
+      ? "分块精修"
+      : h.masked
+        ? "局部重绘"
+        : st.packs[h.key]?.title || "本地图片";
+}
+function sameSize(entry: Entry, w: number, h: number) {
+  const shape =
+    entry.scale &&
+    entry.inputSize &&
+    (entry.key === "fast" || entry.key === "detail")
+      ? entry.inputSize.map((v) => Math.round(v * entry.scale!))
+      : entry.shape;
+  return shape?.[0] === w && shape?.[1] === h;
+}
+function profile(key: Engine, shape: number[]) {
+  return key === "anime" && shape[0] === 512 ? "draft" : key;
+}
+function App() {
+  const [page, go] = useState<Page>("enhance"),
+    [dialog, show] = useState<Dialog>(null),
+    [st, sync] = useState<Status | null>(null);
+  const [modeOverride, setModeOverride] = useState<boolean | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const professional = modeOverride ?? st?.pro ?? false;
+  const [flow, setFlow] = useState<FlowDraft | null>(null);
+  const [pair, setPair] = useState<Pair | null>(null);
+  const [book, openBook] = useState(false);
+  const [previousRecipe, remember] = useState<{
+    recipe: Recipe;
+    tunes: Record<string, Tuning>;
+    draftNoise: number | null;
+    denoise: number;
+    tileNoise: number;
+    image: Pic | null;
+    mask: MaskDraft | null;
+    art: Pic | null;
+    after: string;
+  } | null>(null);
+  const [tunes, setTunes] = useState<Record<string, Tuning>>({});
+  const [detailSeed, setDetailSeed] = useState<number | undefined>();
+  async function changeMode(pro: boolean) {
+    if (switching) return;
+    setSwitching(true);
+    try {
+      const response = await call("mode", { pro });
+      setModeOverride(response.pro);
+    } catch (e) {
+      err(e);
+    } finally {
+      setSwitching(false);
+    }
+  }
+  const [input, setInput] = useState<Pic>(example),
+    [result, setResult] = useState<Pic | null>(exampleResult),
+    [art, setArt] = useState<Pic | null>(null);
+  const [factor, scale] = useState(2),
+    [mode, choose] = useState<"fast" | "detail">("fast"),
+    [model, setModel] = useState<"anime" | "krea">("anime"),
+    [prompt, text] = useState(""),
+    [shape, resize] = useState([768, 768]);
+  const [edit, retouch] = useState<Pic | null>(null);
+  const [mask, setMask] = useState<MaskDraft | null>(null);
+  const [draftNoise, setDraftNoise] = useState<number | null>(null);
+  const [tileMode, setTileMode] = useState(false);
+  const [tileNoise, setTileNoise] = useState(0.22);
+  function setRef(p: Pic | null) {
+    setTileMode(false);
+    setDraftNoise(null);
+    setReference(p);
+    setMask(null);
+    retouch(null);
+  }
+  const [imageRef, setReference] = useState<Pic | null>(null),
+    [layers, setLayers] = useState<Layer[]>([]),
+    [seed, seedSet] = useState<number | undefined>();
+  const [job, setJob] = useState<Job>({ state: "idle", label: "" }),
+    [warn, alert] = useState(""),
+    [drag, highlight] = useState(false),
+    [testing, optIn] = useState(false),
+    [withModel, bundle] = useState(false);
+  const previous = useRef<string[]>([]);
+  const [dark, theme] = useState(false),
+    [stars, starOnly] = useState(false),
+    [query, search] = useState("");
+  const [negative, neg] = useState("low quality, blurry, watermark, text"),
+    [denoise, noise] = useState(0.55);
+  function prepareRefine(pic: Pic) {
+    if (imageRef || model !== "anime" || pic.w !== 512 || pic.h !== 512) return;
+    setRef(pic);
+    setDraftNoise(denoise);
+    setArt(null);
+    resize([768, 768]);
+    noise(0.25);
+    msg("已将试画作为参考图，确认后再精修");
+  }
+  function returnToDraft() {
+    if (!imageRef || draftNoise === null) return;
+    setArt(imageRef);
+    setRef(null);
+    resize([512, 512]);
+    noise(draftNoise);
+  }
+  const [series, batch] = useState<Pic[]>([]),
+    [outputs, results] = useState<string[]>([]),
+    [group, setGroup] = useState(""),
+    [preparing, prepare] = useState(false);
+  const [look, select] = useState(-1),
+    [light, lighting] = useState(false),
+    [panel, popup] = useState<"looks" | "reader" | "words" | null>(null);
+  const [pendingWords, stageWords] = useState<string | null>(null);
+  const [readerStart, setReaderStart] = useState<string>();
+  function toLooks(txt: string) {
+    stageWords(txt);
+  }
+  function dismissPanel() {
+    if (pendingWords !== null) stageWords(null);
+    else popup(null);
+  }
+  function readCurrent() {
+    setReaderStart(input.src);
+    popup("reader");
+    refresh();
+  }
+  function asReference(p: Pic) {
+    setRef(p);
+    setArt(null);
+    resize(
+      p.w / p.h > 1.18
+        ? [1024, 768]
+        : p.w / p.h < 0.85
+          ? [768, 1024]
+          : [768, 768],
+    );
+  }
+  function fromEnhance() {
+    if (model === "krea") {
+      setModel("anime");
+      setLayers([]);
+      seedSet(undefined);
+      backup(null);
+    }
+    asReference(input);
+    go("create");
+    show(null);
+  }
+  const [undo, backup] = useState<{
+    prompt: string;
+    look: number;
+    light: boolean;
+    layers?: Layer[];
+  } | null>(null);
+  const pics = series.length > 1 ? series : [input],
+    many = pics.length > 1;
+  const active = useRef(input.src),
+    req = useRef(0);
+  active.current = input.src;
+  const combined = compose(prompt, look, light, model === "krea");
+  const visible = st?.gallery.filter(
+    (h) =>
+      (!stars || h.star) &&
+      [h.file, h.prompt, artLabel(h, st)]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+  );
+  function resetResults() {
+    setResult(null);
+    setGroup("");
+    results([]);
+    req.current++;
+  }
+  function resetGroup() {
+    batch([]);
+    resetResults();
+  }
+  function applyPrompt(
+    subject: string,
+    id = look,
+    only = light,
+    next?: Layer[],
+  ) {
+    if (compose(subject, id, only, model === "krea").length > 2400)
+      return msg("合并后超过 2400 字，请先删减内容");
+    backup({ prompt, look, light, layers: next ? layers : undefined });
+    if (next) {
+      setLayers(next);
+      msg("已填入描述、画风和 LoRA 设置，可撤销");
+    }
+    stageWords(null);
+    text(subject);
+    go("create");
+    select(id);
+    lighting(only);
+    popup(null);
+  }
+  async function switchPic(p: Pic, index: number) {
+    const epoch = ++req.current;
+    setInput(p);
+    setResult(null);
+    if (outputs[index])
+      try {
+        const pic = await output(outputs[index]);
+        if (epoch === req.current) setResult(pic);
+        else URL.revokeObjectURL(pic.src);
+      } catch (e) {
+        err(e);
+      }
+  }
+  async function favorite(h: Entry) {
+    try {
+      const b = await call("star", { file: h.file });
+      sync((prev) =>
+        prev
+          ? {
+              ...prev,
+              gallery: prev.gallery.map((x) =>
+                x.file === h.file ? { ...x, star: b.star } : x,
+              ),
+            }
+          : prev,
+      );
+    } catch (e) {
+      err(e);
+    }
+  }
+  const file = useRef<HTMLInputElement>(null),
+    jobId = useRef(""),
+    toast = useRef(0),
+    resultName = useRef(""),
+    [closed, end] = useState(false);
+  const busy = job.state === "busy" || preparing,
+    create = page === "create",
+    key = create ? model : mode;
+  const canTile =
+    create &&
+    key === "anime" &&
+    !mask &&
+    imageRef?.w === 512 &&
+    imageRef.h === 512 &&
+    shape[0] === shape[1] &&
+    (shape[0] === 768 || shape[0] === 1024);
+  const refine = canTile && tileMode;
+  const currentNoise = refine ? tileNoise : denoise;
+  const slot = refine ? "tiles" : profile(key, shape);
+  const tuning = key === "fast" && factor === 4 ? {} : tunes[slot] || {};
+  const customized =
+    Object.keys(tuning).length > 0 ||
+    (key === "detail" && detailSeed !== undefined);
+  const runSeed = create ? seed : key === "detail" ? detailSeed : undefined;
+  function currentRecipe(): Recipe {
+    return {
+      key: model,
+      draft: prompt,
+      style: look,
+      lighting: light,
+      negative,
+      layers,
+      shape,
+      seed,
+      denoise: currentNoise,
+      refine,
+      tuning,
+    };
+  }
+  function fingerprint(r: Recipe) {
+    return JSON.stringify([
+      r.key,
+      r.draft,
+      r.style,
+      r.lighting,
+      r.negative,
+      r.layers,
+      r.shape,
+      r.seed,
+      r.denoise,
+      r.refine,
+      r.tuning,
+    ]);
+  }
+  function setRecipe(r: Recipe) {
+    setModel(r.key);
+    text(r.draft);
+    select(r.style);
+    lighting(r.lighting);
+    neg(r.negative);
+    setLayers(r.layers);
+    resize(r.shape);
+    seedSet(r.seed);
+    setTileMode(r.refine);
+    backup(null);
+  }
+  function applyRecipe(r: Recipe) {
+    if (busy) return;
+    remember({
+      recipe: currentRecipe(),
+      tunes,
+      draftNoise,
+      denoise,
+      tileNoise,
+      image: imageRef,
+      mask,
+      art,
+      after: fingerprint(r),
+    });
+    setRecipe(r);
+    (r.refine ? setTileNoise : noise)(r.denoise);
+    const target = r.refine ? "tiles" : profile(r.key, r.shape);
+    setTunes((old) => ({ ...old, [target]: r.tuning }));
+    if (!r.refine && (r.shape[0] !== r.shape[1] || r.shape[0] === 512))
+      setDraftNoise(null);
+    openBook(false);
+    msg("配方已填入，确认后再生成");
+  }
+  const canUndoRecipe =
+    create &&
+    previousRecipe &&
+    previousRecipe.image === imageRef &&
+    previousRecipe.mask === mask &&
+    previousRecipe.art === art &&
+    previousRecipe.after === fingerprint(currentRecipe());
+  function undoRecipe() {
+    if (!previousRecipe || !canUndoRecipe) return;
+    setRecipe(previousRecipe.recipe);
+    setDraftNoise(previousRecipe.draftNoise);
+    setTunes(previousRecipe.tunes);
+    noise(previousRecipe.denoise);
+    setTileNoise(previousRecipe.tileNoise);
+    remember(null);
+    msg("已撤销配方");
+  }
+  useEffect(() => {
+    if (previousRecipe && create && !canUndoRecipe) remember(null);
+  }, [previousRecipe, create, canUndoRecipe]);
+  function applyFlow(t: Tuning, pin?: number) {
+    setTunes((prev) => ({ ...prev, [slot]: t }));
+    if (create) seedSet(pin);
+    else if (key === "detail") setDetailSeed(pin);
+    setFlow(null);
+  }
+  async function openFlow() {
+    if (!st || busy || flow) return;
+    const source = create ? imageRef : input;
+    const images: Blob[] = [];
+    const masked = create && !!mask;
+    let alpha = false;
+    try {
+      prepare(true);
+      if (source) {
+        const img = await asPNG(source, create, masked ? shape : undefined);
+        const code = new Uint8Array(await img.slice(25, 26).arrayBuffer())[0];
+        alpha = code === 4 || code === 6;
+        images.push(img);
+        if (masked && mask) images.push(mask.blob);
+      }
+      setFlow({
+        key,
+        title: st.packs[key].title,
+        compact: st.compact,
+        shape,
+        scale: factor,
+        prompt: create ? combined : "",
+        negative,
+        denoise: currentNoise,
+        refine,
+        layers: create ? layers : [],
+        seed: runSeed,
+        tuning,
+        masked,
+        inputSize: source ? (masked ? shape : [source.w, source.h]) : undefined,
+        alpha,
+        images,
+        batch: !create && many,
+      });
+    } catch (e) {
+      err(e);
+    } finally {
+      prepare(false);
+    }
+  }
+  const hw = st?.hardware,
+    ready = st?.runtime && st.packs[key].ready;
+  const optional =
+    dialog === "runtime" &&
+    st &&
+    !st.runtime &&
+    (page === "enhance" || create) &&
+    key !== "krea" &&
+    !st.packs[key].ready
+      ? st.packs[key]
+      : null;
+  const target =
+    st && dialog && dialog in st.packs ? st.packs[dialog as Key] : null;
+  const sample = result === exampleResult;
+  const current = create ? art : result;
+  const title = create ? "创作" : "增强";
+  const failed = job.state === "error";
+  function msg(s: string) {
+    clearTimeout(toast.current);
+    alert(s);
+    toast.current = window.setTimeout(() => alert(""), 4600);
+  }
+  function err(e: unknown) {
+    msg(e instanceof Error ? e.message : "连接异常");
+  }
+  const initialHardware = useRef(true);
+  async function refresh() {
+    try {
+      const data = await call("state");
+      if (initialHardware.current) {
+        initialHardware.current = false;
+        if (
+          data.compact &&
+          !data.pro &&
+          !data.gallery.length &&
+          document.querySelector(".frame")
+        )
+          resize((old) => (old.join("x") === "768x768" ? [512, 512] : old));
+      }
+      sync(data);
+      theme(data.dark);
+    } catch (e) {
+      err(e);
+    }
+  }
+  async function folder(folder: string) {
+    try {
+      await call("folder", { folder });
+    } catch {
+      msg("文件夹位于 data/" + (folder === "loras" ? "models/loras" : folder));
+    }
+  }
+  const polling = useRef(false);
+  async function poll() {
+    if (polling.current) return;
+    polling.current = true;
+    try {
+      const j: Job = await call("job");
+      if (j.state === "busy") {
+        jobId.current = j.id!;
+        setJob(j);
+        return;
+      }
+      if (!j.id || j.id !== jobId.current) return;
+      jobId.current = "";
+      await refresh();
+      if (j.file || j.files?.length) {
+        const pic = await output(j.file || j.files![0]);
+        if (j.key === "fast" || j.key === "detail") {
+          if (resultName.current === active.current) {
+            setResult(pic);
+            results(j.files || []);
+            setGroup(j.id!);
+          } else URL.revokeObjectURL(pic.src);
+        } else setArt(pic);
+      }
+      setJob(j);
+      if (j.state !== "error") msg(j.label);
+    } catch (e) {
+      if (jobId.current) {
+        jobId.current = "";
+        setJob({
+          state: "error",
+          label: "本地连接中断，请重启 ImageFusion Studio",
+        });
+      } else if (busy)
+        setJob({ state: "error", label: "结果读取失败，请从作品页重新打开" });
+    } finally {
+      polling.current = false;
+    }
+  }
+  useEffect(() => {
+    refresh();
+    poll();
+  }, []);
+  useEffect(() => {
+    if (busy && !preparing) {
+      let id = setInterval(poll, 750);
+      return () => clearInterval(id);
+    }
+  }, [busy, preparing, input.src]);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        show(null);
+        dismissPanel();
+      }
+    };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [pendingWords]);
+  async function start(data: Record<string, unknown>) {
+    if (busy) return;
+    try {
+      const j = await call("start", data);
+      jobId.current = j.id;
+      setJob(j);
+      show(null);
+      return true;
+    } catch (e) {
+      err(e);
+    }
+  }
+  async function run() {
+    if (!st) return show("offline");
+    if (!st.runtime) {
+      refresh();
+      bundle(key !== "krea" && !st.packs[key].ready);
+      return show("runtime");
+    }
+    if (!st.packs[key].ready) return setup(key);
+    if (create && !prompt.trim()) return msg("先写一段画面描述");
+    if (create && combined.length > 2400)
+      return msg("合并后超过 2400 字，请删减描述");
+    if (!create) {
+      resultName.current = pics[0].src;
+      setInput(pics[0]);
+      resetResults();
+    }
+    const ids: string[] = [];
+    let maskId: string | undefined;
+    let sent = false;
+    try {
+      prepare(true);
+      if (!create) {
+        for (const p of pics) ids.push(await stage(p));
+      } else if (imageRef) {
+        ids.push(await stage(imageRef, true, mask ? shape : undefined));
+        if (mask) maskId = await stageBlob(mask.blob);
+      }
+      sent = !!(await start({
+        action: "run",
+        key,
+        scale: factor,
+        shape,
+        prompt: create ? combined : "",
+        draft: create ? prompt : "",
+        style: create ? look : -1,
+        lighting: light,
+        negative: create ? negative : "",
+        denoise: currentNoise,
+        refine,
+        origin: create ? imageRef?.local : !many ? input.local : undefined,
+        layers: create ? layers : [],
+        seed: runSeed,
+        tuning,
+        experimental: testing,
+        staged: ids,
+        mask: maskId,
+      }));
+    } catch (e) {
+      err(e);
+    } finally {
+      if (!sent && ids.length)
+        await call("unstage", { ids: maskId ? [...ids, maskId] : ids }).catch(
+          () => {},
+        );
+      prepare(false);
+    }
+  }
+  async function load(files?: FileList | null) {
+    if (!files?.length || busy) return;
+    const all = Array.from(files);
+    if (all.length > (create ? 1 : 12))
+      return msg(create ? "参考图一次只选一张" : "每批最多 12 张");
+    if (create && model === "krea")
+      return msg("Krea 只支持文生图，可用「从图提词」");
+    const list: Pic[] = [],
+      urls: string[] = [];
+    try {
+      for (const f of all) {
+        if (
+          !["image/png", "image/jpeg", "image/webp"].includes(f.type) ||
+          f.size > 24 * 1024 ** 2
+        )
+          throw Error("请选择 24 MB 以内的 PNG、JPG 或 WebP");
+        const u = URL.createObjectURL(f);
+        urls.push(u);
+        const p = await picture(u, f.name);
+        if (
+          p.w * p.h > 3500000 ||
+          Math.max(p.w, p.h) > 4096 ||
+          Math.min(p.w, p.h) < 32
+        )
+          throw Error(
+            f.name + " · 请选择 350 万像素以内的图片，单边 32–4096 像素",
+          );
+        list.push(p);
+      }
+      if (create) {
+        asReference(list[0]);
+      } else {
+        resetResults();
+        batch(list.length > 1 ? list : []);
+        setInput(list[0]);
+        if (
+          list.some((p) => exceeds(p, mode, factor)) &&
+          list.every((p) => !exceeds(p, mode, 1.5))
+        )
+          scale(1.5);
+      }
+    } catch (e) {
+      urls.forEach((u) => URL.revokeObjectURL(u));
+      err(e);
+    }
+  }
+  useEffect(() => {
+    const paste = (e: ClipboardEvent) => {
+      if (
+        !pair &&
+        !panel &&
+        !edit &&
+        !book &&
+        !flow &&
+        !dialog &&
+        (create || page === "enhance") &&
+        e.clipboardData?.files.length
+      ) {
+        e.preventDefault();
+        load(e.clipboardData.files);
+      }
+    };
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  });
+  useEffect(() => {
+    const used = [
+      input.src,
+      result?.src,
+      art?.src,
+      imageRef?.src,
+      ...series.map((x) => x.src),
+    ].filter((x): x is string => !!x && x.startsWith("blob:"));
+    for (const src of previous.current)
+      if (!used.includes(src)) URL.revokeObjectURL(src);
+    previous.current = used;
+  }, [input, result, art, imageRef, series]);
+  function pick() {
+    if (!busy) file.current?.click();
+  }
+  function setup(k: Key | "runtime") {
+    if (!st) return show("offline");
+    refresh();
+    show(k);
+  }
+  function installStatus(k: Key | "runtime", ready: boolean, label: string) {
+    const plan = st?.plans[k];
+    if (plan?.problem) return "查看问题";
+    if (ready) return k === "runtime" ? "已安装" : "已就绪";
+    if (plan?.resume) return plan.download ? "继续下载" : "继续校验";
+    return label;
+  }
+  function installSize(k: Key | "runtime", total: string) {
+    const plan = st?.plans[k];
+    if (!plan?.resume || plan.problem) return total;
+    return plan.download ? "还需 " + fmt(plan.download) : "下载完成";
+  }
+  function save(pic: Pic) {
+    const a = document.createElement("a");
+    a.download = pic.name;
+    a.href = pic.src;
+    a.click();
+  }
+  function adjust(k: "fast" | "detail") {
+    if (mode === k) return;
+    choose(k);
+    scale(k === "fast" && pics.every((p) => !exceeds(p, k, 2)) ? 2 : 1.5);
+    resetResults();
+  }
+  async function restore(h: Entry) {
+    if (busy) return;
+    try {
+      const pic = await output(h.file);
+      if (h.key === "anime" || h.key === "krea") {
+        let original: Pic | null = null;
+        if (
+          h.inputSize &&
+          h.origin &&
+          /^Mica_(?:\d+_|mix_[0-9a-f]{16})\.png$/.test(h.origin)
+        ) {
+          original = await output(h.origin).catch(() => null);
+          if (
+            original &&
+            h.refine &&
+            (original.w !== 512 || original.h !== 512)
+          ) {
+            URL.revokeObjectURL(original.src);
+            original = null;
+          }
+        }
+        setArt(pic);
+        setModel(h.key);
+        text(h.draft ?? h.prompt ?? "");
+        select(h.style ?? -1);
+        lighting(!!h.lighting);
+        backup(null);
+        neg(h.negative ?? "low quality, blurry, watermark, text");
+        noise(h.refine ? 0.25 : (h.denoise ?? 0.55));
+        if (h.refine) {
+          setTileNoise(h.denoise ?? 0.22);
+          if (!original) msg("请重新导入 512×512 试画并勾选分块精修");
+        } else if (h.masked && original)
+          msg("已恢复参考图。重绘前请重新涂选区。");
+        else if (h.inputSize && !original)
+          msg(
+            h.masked
+              ? "已恢复参数，请重新导入参考图并涂选区"
+              : "已恢复参数，请重新导入参考图",
+          );
+        resize(h.shape!);
+        setLayers(
+          h.layers ??
+            (h.lora
+              ? [{ role: "画风", file: h.lora, strength: h.strength ?? 0.65 }]
+              : []),
+        );
+        const previousSlot = h.refine ? "tiles" : profile(h.key, h.shape!);
+        setTunes((prev) => ({ ...prev, [previousSlot]: h.tuning || {} }));
+        seedSet(h.seed);
+        setRef(original);
+        setTileMode(!!original && !!h.refine);
+        go("create");
+      } else {
+        resetGroup();
+        const original =
+          h.origin && (h.key === "fast" || h.key === "detail")
+            ? await output(h.origin).catch(() => null)
+            : null;
+        if (original && h.scale && (h.key === "fast" || h.key === "detail")) {
+          choose(h.key);
+          scale(h.scale);
+          setInput(original);
+          setResult(pic);
+          setTunes((old) => ({ ...old, [h.key]: h.tuning || {} }));
+          if (h.key === "detail") setDetailSeed(h.seed);
+        } else {
+          setInput(pic);
+          if (exceeds(pic, mode, factor)) scale(1.5);
+        }
+        go("enhance");
+      }
+    } catch (e) {
+      err(e);
+    }
+  }
+  function openPick() {
+    const base = create ? imageRef || art : input;
+    if (!base || busy) return;
+    const variant = (create ? (imageRef ? art : null) : result) || undefined;
+    setPair({
+      base,
+      variant,
+      creation: create,
+      title: create ? "创作结果" : sample ? "超分 2×" : "增强结果",
+    });
+  }
+  async function storeComposition(blob: Blob) {
+    const r = await fetch("/composite", {
+      method: "POST",
+      headers: { "X-Mica": token },
+      body: blob,
+    });
+    const j = await r.json();
+    if (!r.ok) throw Error(j.error || "保存失败");
+    await refresh();
+  }
+  const latest = st?.runs?.[0];
+  const upload = (
+    <input
+      type="file"
+      multiple={!create}
+      hidden
+      ref={file}
+      accept="image/png,image/jpeg,image/webp"
+      onChange={(e) => {
+        load(e.target.files);
+        e.target.value = "";
+      }}
+    />
+  );
+  const name = hw?.gpu
+    .replace("NVIDIA GeForce ", "")
+    .replace(" Laptop GPU", "");
+  const sizeInfo =
+    Math.round(input.w * factor) + " × " + Math.round(input.h * factor);
+  const estimate =
+    dialog && st && (dialog === "runtime" || dialog in st.packs)
+      ? st.plans[dialog as Key | "runtime"]
+      : null;
+  const extraPlan = optional && withModel ? st?.plans[key] : null;
+  const downloadBytes = (estimate?.download ?? 0) + (extraPlan?.download ?? 0);
+  const diskNeeded = (estimate?.required ?? 0) + (extraPlan?.download ?? 0);
+  const issue =
+    estimate?.problem ||
+    extraPlan?.problem ||
+    (hw && diskNeeded > hw.disk ? "可用空间不足，请清理磁盘后重试。" : "");
+  const oversized =
+    !create &&
+    pics.some(
+      (p) =>
+        p.w * p.h > 3500000 ||
+        Math.max(p.w, p.h) > 4096 ||
+        Math.min(p.w, p.h) < 32,
+    );
+  const limit =
+    oversized || (!create && pics.some((p) => exceeds(p, key, factor)));
+  const notice = preparing ? (
+    <p className="progress">准备本地图片…</p>
+  ) : busy ||
+    failed ||
+    (job.action === "install" && job.state === "cancelled") ? (
+    <div className={"progress " + (failed ? "error" : "")}>
+      <div>
+        {busy && <LoaderCircle className="spin" />}
+        <span>{job.label}</span>
+        {busy ? (
+          <button
+            onClick={() =>
+              call("cancel", { id: job.id })
+                .then(() => msg("已请求取消，正在安全停止"))
+                .catch(err)
+            }
+          >
+            取消
+          </button>
+        ) : (
+          <button onClick={() => setJob({ state: "idle", label: "" })}>
+            <X />
+          </button>
+        )}
+      </div>
+      {!busy && job.action === "install" && job.key && (
+        <button
+          className="tiny"
+          onClick={() => {
+            setup(job.key!);
+            bundle(!!job.withModel && job.withModel === key);
+          }}
+        >
+          <RefreshCw />
+          查看并继续
+        </button>
+      )}
+      {busy && !!job.total && (
+        <>
+          <progress max={job.total} value={job.done} />
+          <small>
+            {job.total > 10000
+              ? fmt(job.done || 0) + " / " + fmt(job.total)
+              : job.done + " / " + job.total + " 步"}
+          </small>
+        </>
+      )}
+    </div>
+  ) : null;
+  const taskHeading = (
+    <div className="taskHeading">
+      <h1>{create ? "图像创作" : "画质增强"}</h1>
+      {professional ? (
+        <button
+          className={"flowLaunch" + (customized ? " changed" : "")}
+          disabled={!st || busy || limit}
+          onClick={openFlow}
+          title={customized ? "查看和修改自定参数" : "查看节点或调整参数"}
+        >
+          <Workflow />
+          工作流{customized && <span aria-label="有自定参数" />}
+        </button>
+      ) : customized ? (
+        <button
+          className="tiny"
+          onClick={() => applyFlow({}, create ? seed : undefined)}
+          title="保留画面，恢复默认工作流"
+        >
+          自定参数 · 还原
+        </button>
+      ) : null}
+    </div>
+  );
+  if (closed)
+    return (
+      <div className="closed">
+        <img src="mark.svg" width="56" />
+        <h2>工作室已退出</h2>可以关闭窗口了。
+      </div>
+    );
+  return (
+    <div className={"shell " + (dark ? "night" : "")}>
+      {upload}
+      <header>
+        <div className="brand">
+          <img src="mark.svg" />
+          ImageFusion <span>Studio</span>
+        </div>
+        <nav>
+          {pages.map(([id, label, Icon]) => (
+            <button
+              key={id}
+              onClick={() => {
+                go(id);
+                if (id === "models" || id === "gallery") refresh();
+              }}
+              className={id === page ? "active" : ""}
+            >
+              <Icon />
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div className="tools">
+          <button
+            className="device"
+            onClick={() => {
+              refresh();
+              show("settings");
+            }}
+          >
+            <em />
+            {name || "本地工作室"}
+          </button>
+          <button
+            title={dark ? "切换浅色" : "切换深色"}
+            onClick={() => {
+              theme(!dark);
+              call("theme", { dark: !dark }).catch(err);
+            }}
+          >
+            {dark ? <Sun /> : <Moon />}
+          </button>
+          <button title="使用指南" onClick={() => show("help")}>
+            <CircleHelp />
+          </button>
+          <button
+            title="设置与硬件"
+            onClick={() => {
+              refresh();
+              show("settings");
+            }}
+          >
+            <Settings2 />
+          </button>
+        </div>
+      </header>
+      {page === "enhance" || create ? (
+        <main>
+          <section
+            className={"work " + (drag ? "drag" : "")}
+            onDragOver={(e) => {
+              e.preventDefault();
+              highlight(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node))
+                highlight(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              highlight(false);
+              load(e.dataTransfer.files);
+            }}
+          >
+            <div className="topline">
+              <div className="filename">
+                <FileImage />
+                <span>
+                  {create
+                    ? art?.name || imageRef?.name || "新建画布"
+                    : input.name}
+                </span>
+                {!create && input === example && <small>示例</small>}
+                {!create && many && (
+                  <small>
+                    {pics.indexOf(input) + 1} / {pics.length}
+                  </small>
+                )}
+              </div>
+              <div className="row">
+                {!create && many && group && (
+                  <button
+                    className="bordered"
+                    onClick={() => batchZip(group).catch(err)}
+                  >
+                    <Archive />
+                    打包导出
+                  </button>
+                )}
+                {(!create || imageRef || art) && (
+                  <button
+                    className="bordered pickTrigger"
+                    title="在多个版本之间局部取用，校验选区外像素"
+                    disabled={busy}
+                    onClick={openPick}
+                  >
+                    <Layers2 />
+                    局部取用
+                  </button>
+                )}
+                <button
+                  className="bordered"
+                  disabled={!current && (create || !input.local)}
+                  onClick={() => save(current || input)}
+                >
+                  <Download />
+                  导出 PNG
+                </button>
+              </div>
+            </div>
+            {!create ? (
+              <>
+                <Canvas
+                  before={input}
+                  after={result}
+                  sample={sample}
+                  change={pick}
+                />
+                {many && (
+                  <div className="strip">
+                    {pics.map((p, i) => (
+                      <div key={p.src} className={p === input ? "chosen" : ""}>
+                        <button
+                          title={p.name}
+                          onClick={() => switchPic(p, i)}
+                          disabled={busy}
+                        >
+                          <img src={p.src} />
+                          {outputs[i] && <Check />}
+                        </button>
+                        <button
+                          disabled={busy}
+                          aria-label={"移除第" + (i + 1) + "张"}
+                          onClick={() => {
+                            const a = pics.filter((x) => x !== p);
+                            if (input === p) setInput(a[0]);
+                            resetResults();
+                            batch(a.length > 1 ? a : []);
+                          }}
+                        >
+                          <X />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="art">
+                {art || imageRef ? (
+                  <>
+                    {art ? (
+                      <CreatedImage
+                        key={art.src}
+                        art={art}
+                        reference={imageRef}
+                      />
+                    ) : (
+                      <div
+                        className="crop"
+                        style={{
+                          aspectRatio: shape[0] / shape[1],
+                          width:
+                            "min(90%, " + (91 * shape[0]) / shape[1] + "cqh)",
+                        }}
+                      >
+                        <img src={imageRef!.src} alt="参考图" />
+                        {mask && (
+                          <img
+                            src={mask.overlay}
+                            className="paintPreview"
+                            alt="当前选区"
+                          />
+                        )}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div
+                    className="sheet"
+                    style={{ aspectRatio: shape[0] / shape[1] }}
+                  >
+                    <Aperture size={42} />
+                    <strong>{shape.join(" × ")}</strong>
+                    <p>
+                      {prompt.trim()
+                        ? look >= 0
+                          ? styles[look].name + " · 描述已就绪"
+                          : "描述已就绪，确认后即可创作"
+                        : "选词或写描述，开始本地创作"}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+            {create && art && (
+              <div className="artTools">
+                {model === "anime" &&
+                  !imageRef &&
+                  art.w === 512 &&
+                  art.h === 512 && (
+                    <button
+                      className="bordered"
+                      disabled={busy}
+                      title="以试画为参考，准备 768×768 低强度重绘"
+                      onClick={() => prepareRefine(art)}
+                    >
+                      <Sparkles /> 试画精修
+                    </button>
+                  )}
+                {model === "anime" && (
+                  <button
+                    className="bordered"
+                    disabled={busy}
+                    onClick={() => retouch(art)}
+                  >
+                    <Brush />
+                    {imageRef ? "在成图上修改" : "局部重绘"}
+                  </button>
+                )}
+                <button
+                  className="bordered"
+                  onClick={() => {
+                    resetGroup();
+                    setInput(art);
+                    if (exceeds(art, mode, factor)) scale(1.5);
+                    go("enhance");
+                  }}
+                >
+                  继续增强 <ArrowRight />
+                </button>
+              </div>
+            )}
+            <div className="footnote">
+              {!create
+                ? sample
+                  ? "拖动中线对比 Real-ESRGAN 2× 效果 · 支持拖入或粘贴图片"
+                  : result
+                    ? "已保存至本地作品 · 按住空格看原图"
+                    : "拖入或粘贴图片 · 一次最多 12 张"
+                : imageRef && art
+                  ? refine
+                    ? "按住画面或空格看原试画，松开看精修结果"
+                    : "按住画面或空格键，对比重绘前后"
+                  : refine
+                    ? "4 块依次采样 · 重绘强度 " +
+                      Math.round(currentNoise * 100) +
+                      "% · 可在高级选项中调整"
+                    : draftNoise !== null && !mask
+                      ? "以试画为参考 · 重绘强度 " +
+                        Math.round(denoise * 100) +
+                        "% · 可在高级选项中调整"
+                      : imageRef
+                        ? mask
+                          ? "绿色区域将重绘，其余部分保留"
+                          : "参考图预览 · 等比居中裁切"
+                        : "图片只在本机处理"}
+            </div>
+            {drag && <div className="drop">松开导入图片</div>}
+          </section>
+          <aside>
+            <fieldset className="options" disabled={busy}>
+              {!create ? (
+                <>
+                  {taskHeading}
+                  <label>
+                    增强模式
+                    <button disabled={busy} onClick={pick}>
+                      <Images />
+                      批量导入
+                    </button>
+                  </label>
+                  {(["fast", "detail"] as const).map((m, i) => (
+                    <button
+                      className={"choice " + (mode === m ? "selected" : "")}
+                      key={m}
+                      onClick={() => adjust(m)}
+                      disabled={busy}
+                    >
+                      <div className="sym">{i ? <Sparkles /> : <Zap />}</div>
+                      <div>
+                        <strong>{i ? "细节增强" : "保真放大"}</strong>
+                        <p>{desc[m]}</p>
+                      </div>
+                      <span className="radio">
+                        {mode === m && <Check size={12} />}
+                      </span>
+                    </button>
+                  ))}
+                  <label>放大倍率</label>
+                  <div className="factors">
+                    {[1.5, 2, 4].map((n) => (
+                      <button
+                        key={n}
+                        disabled={busy || (mode === "detail" && n === 4)}
+                        className={factor === n ? "selected" : ""}
+                        onClick={() => {
+                          scale(n);
+                          if (n !== factor) {
+                            resetResults();
+                            if (input === example && n === 2 && mode === "fast")
+                              setResult(exampleResult);
+                          }
+                        }}
+                      >
+                        {n}×
+                      </button>
+                    ))}
+                  </div>
+                  <div className="dimensions">
+                    <span>
+                      {input.w} × {input.h}
+                    </span>
+                    <ArrowRight size={15} />
+                    <b>{sizeInfo}</b>
+                  </div>
+                  {limit && (
+                    <p className="caution">
+                      {oversized
+                        ? "图片超出再次增强的输入上限，可使用「局部取用」或从作品页导出。"
+                        : "超出当前模式上限，请降低倍率或选择小图。"}
+                    </p>
+                  )}
+                  <div className="bridgeActions">
+                    <strong>
+                      {many ? "用当前这张图创作" : "用这张图创作"}
+                    </strong>
+                    <div className="quick">
+                      <button
+                        className="bordered"
+                        onClick={readCurrent}
+                        title="提取原图描述，不把它设为参考图"
+                      >
+                        <ScanText />
+                        提取描述
+                      </button>
+                      <button
+                        className="bordered"
+                        disabled={oversized}
+                        onClick={() =>
+                          imageRef || model === "krea"
+                            ? show("replaceRef")
+                            : fromEnhance()
+                        }
+                        title="保留画面构图，进入创作"
+                      >
+                        <ImagePlus />
+                        用作参考
+                      </button>
+                    </div>
+                  </div>
+                  {professional && (
+                    <div className="info">
+                      <div>
+                        <Layers />
+                        推理模型
+                      </div>
+                      <strong>{st?.packs[mode].title || "…"}</strong>
+                      <p>{st?.packs[mode].precision}</p>
+                    </div>
+                  )}
+                  {(input !== example || !sample) && (
+                    <button
+                      className="tiny"
+                      disabled={busy}
+                      onClick={() => {
+                        resetGroup();
+                        setInput(example);
+                        setResult(exampleResult);
+                        choose("fast");
+                        scale(2);
+                      }}
+                    >
+                      重新查看示例
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  {taskHeading}
+                  <div className="quick writeTools">
+                    <button className="bordered" onClick={() => popup("words")}>
+                      中文选词
+                    </button>
+                    <button
+                      className="bordered"
+                      onClick={() => {
+                        setReaderStart(undefined);
+                        popup("reader");
+                        refresh();
+                      }}
+                    >
+                      <ScanText />
+                      从图提词
+                    </button>
+                    <button
+                      className="bordered"
+                      onClick={() => {
+                        stageWords(null);
+                        popup("looks");
+                      }}
+                    >
+                      <Palette />
+                      选画风
+                    </button>
+                  </div>
+                  {look >= 0 && (
+                    <div className="picked">
+                      <button onClick={() => popup("looks")}>
+                        <i style={{ background: styles[look].colors[0] }} />
+                        {styles[look].name}
+                        {light ? " · 仅光影" : ""}
+                      </button>
+                      <button
+                        aria-label="移除画风"
+                        onClick={() => applyPrompt(prompt, -1, false)}
+                      >
+                        <X />
+                      </button>
+                    </div>
+                  )}
+                  <div className="draftTitle">
+                    <label htmlFor="mica-prompt">画面描述</label>
+                    <button
+                      className="tiny"
+                      onClick={() => {
+                        openBook(true);
+                        refresh();
+                      }}
+                    >
+                      <Bookmark /> 配方
+                    </button>
+                    <button
+                      className="tiny"
+                      onClick={() =>
+                        text(
+                          model === "anime"
+                            ? "two friends, yukata, summer festival, fireworks, night sky, floral patterns, hair ornaments, warm light, anime illustration"
+                            : "Two friends in floral yukata watch fireworks at a summer festival, soft warm light against a deep blue night sky, anime illustration.",
+                        )
+                      }
+                    >
+                      填入示例
+                    </button>
+                  </div>
+                  <textarea
+                    id="mica-prompt"
+                    maxLength={2400}
+                    value={prompt}
+                    onChange={(e) => {
+                      text(e.target.value);
+                      backup(null);
+                    }}
+                    placeholder={
+                      model === "anime"
+                        ? "推荐英文标签，用逗号分隔…"
+                        : "用英文描述你想要的场景…"
+                    }
+                  />
+                  {canUndoRecipe && (
+                    <button className="tiny mt-2" onClick={undoRecipe}>
+                      撤销配方
+                    </button>
+                  )}
+                  {undo && (
+                    <button
+                      className="tiny mt-2"
+                      onClick={() => {
+                        text(undo.prompt);
+                        select(undo.look);
+                        lighting(undo.light);
+                        if (undo.layers) setLayers(undo.layers);
+                        backup(null);
+                      }}
+                    >
+                      撤销上次填入
+                    </button>
+                  )}
+                  {look >= 0 && prompt.trim() && (
+                    <details className="finaltext">
+                      <summary>查看合并后的提示词</summary>
+                      <p>{combined}</p>
+                      <button
+                        className="tiny"
+                        onClick={() =>
+                          navigator.clipboard
+                            .writeText(combined)
+                            .then(() => msg("已复制"))
+                            .catch(err)
+                        }
+                      >
+                        <Copy />
+                        复制
+                      </button>
+                    </details>
+                  )}
+                  <label>
+                    图片尺寸
+                    {model === "anime" &&
+                      st?.compact &&
+                      shape[0] !== 512 &&
+                      !imageRef && (
+                        <button
+                          onClick={() => {
+                            setArt(null);
+                            resize([512, 512]);
+                          }}
+                        >
+                          先试画 512
+                        </button>
+                      )}
+                  </label>
+                  <select
+                    value={shape.join("×")}
+                    aria-label="图片尺寸"
+                    onChange={(e) => {
+                      const target = e.target.value;
+                      if (!["768×768", "1024×1024"].includes(target)) {
+                        setDraftNoise(null);
+                        setTileMode(false);
+                      }
+                      if (mask) {
+                        setMask(null);
+                        msg("已更改画布大小，请重新涂选区");
+                      }
+                      setArt(null);
+                      resize(e.target.value.split("×").map(Number));
+                    }}
+                  >
+                    {model === "anime" && (
+                      <option value="512×512">
+                        512×512 · 试画（
+                        {tunes.draft?.steps ??
+                          defaults("anime", 512).steps}{" "}
+                        步）
+                      </option>
+                    )}
+                    {["768×768", "768×1024", "1024×768", "1024×1024"].map(
+                      (s) => (
+                        <option key={s}>{s}</option>
+                      ),
+                    )}
+                  </select>
+                  {canTile && (
+                    <div className="tileOption">
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={refine}
+                          onChange={(e) => setTileMode(e.target.checked)}
+                        />
+                        分块精修
+                      </label>
+                      <small>
+                        {refine
+                          ? "4 块依次处理 · 原图配色 " +
+                            Math.round((tuning.match ?? 0.7) * 100) +
+                            "%"
+                          : "分成四块采样，适合显存较小的设备"}
+                      </small>
+                    </div>
+                  )}
+                  {model === "anime" && (
+                    <>
+                      <label>
+                        参考图 <small>可选 · 等比居中裁切</small>
+                      </label>
+                      {imageRef ? (
+                        <div className="refTools">
+                          <button
+                            className="bordered"
+                            onClick={() => retouch(imageRef)}
+                          >
+                            <Brush />
+                            {mask ? "修改选区" : "局部重绘"}
+                          </button>
+                          {draftNoise !== null && !mask && !art && (
+                            <button className="tiny" onClick={returnToDraft}>
+                              返回试画
+                            </button>
+                          )}
+                          {mask && (
+                            <button
+                              className="tiny"
+                              onClick={() => setMask(null)}
+                            >
+                              取消选区
+                            </button>
+                          )}
+                          <button
+                            className="tiny"
+                            title="移除参考图"
+                            aria-label="移除参考图"
+                            onClick={() => setRef(null)}
+                          >
+                            <X />
+                          </button>
+                        </div>
+                      ) : (
+                        <button className="bordered" onClick={pick}>
+                          <ImagePlus />
+                          导入参考图
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <details
+                    className="advanced"
+                    onToggle={(e) => {
+                      const el = e.currentTarget;
+                      if (el.open)
+                        requestAnimationFrame(() =>
+                          el.scrollIntoView({ block: "center" }),
+                        );
+                    }}
+                  >
+                    <summary>
+                      <SlidersHorizontal size={16} />
+                      高级选项
+                      <small>
+                        {model === "anime" ? "光辉 XL" : "Krea 2 Turbo"}
+                        {layers.length ? " · " + layers.length + " LoRA" : ""}
+                      </small>
+                      <ChevronDown size={15} />
+                    </summary>
+                    <label>绘画模型</label>
+                    <select
+                      value={model}
+                      onChange={(e) => {
+                        if (shape[0] === 512) resize([768, 768]);
+                        setModel(e.target.value as "anime" | "krea");
+                        setLayers([]);
+                        backup(null);
+                        setRef(null);
+                        setArt(null);
+                        seedSet(undefined);
+                      }}
+                      disabled={busy}
+                    >
+                      <option value="anime">Illustrious XL · 动漫</option>
+                      <option value="krea">Krea 2 Turbo · NVFP4 量化版</option>
+                    </select>
+                    {model === "krea" && (
+                      <div className="caution">
+                        仅一个主模型，量化后 7.67 GB。加上文本编码器和 VAE 共
+                        13.17 GB。8 GB 显存建议先用光辉。
+                        <label className="check">
+                          <input
+                            type="checkbox"
+                            checked={testing}
+                            onChange={(e) => optIn(e.target.checked)}
+                          />{" "}
+                          本次允许实验模型
+                        </label>
+                      </div>
+                    )}
+
+                    {model === "anime" && (
+                      <>
+                        {imageRef && (
+                          <>
+                            <label>
+                              重绘强度{" "}
+                              <span>{Math.round(currentNoise * 100)}%</span>
+                            </label>
+                            <input
+                              type="range"
+                              aria-label="重绘强度"
+                              min={0.1}
+                              max={refine ? 0.4 : 1}
+                              step={refine ? 0.01 : 0.05}
+                              value={currentNoise}
+                              onChange={(e) =>
+                                (refine ? setTileNoise : noise)(+e.target.value)
+                              }
+                            />
+                            <small>越低越接近参考图</small>
+                          </>
+                        )}
+                        <label>负面提示词</label>
+                        <textarea
+                          maxLength={1200}
+                          value={negative}
+                          onChange={(e) => neg(e.target.value)}
+                        />
+                      </>
+                    )}
+                    <label>
+                      随机种子
+                      <button onClick={() => seedSet(undefined)}>
+                        恢复随机
+                      </button>
+                    </label>
+                    <input
+                      className="field"
+                      inputMode="numeric"
+                      value={seed ?? ""}
+                      placeholder="留空随机生成"
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (!v) seedSet(undefined);
+                        else if (
+                          /^\d{1,16}$/.test(v) &&
+                          Number.isSafeInteger(+v)
+                        )
+                          seedSet(+v);
+                      }}
+                    />
+                    <Mixer
+                      sizes={st?.loraSizes || {}}
+                      files={st?.loras || []}
+                      info={st?.hints || {}}
+                      draft={prompt}
+                      insert={applyPrompt}
+                      layers={layers}
+                      change={(l) => {
+                        setLayers(l);
+                        if (undo?.layers) backup(null);
+                      }}
+                      look={look}
+                      open={() => folder("loras")}
+                      reload={refresh}
+                      krea={model === "krea"}
+                    />
+                  </details>
+                  {model === "krea" && !testing && (
+                    <p className="caution">
+                      请在高级选项里确认试用 Krea，或切换为光辉。
+                    </p>
+                  )}
+                </>
+              )}
+            </fieldset>
+            <div className="bottom">
+              {notice}
+              <button
+                className="primary"
+                disabled={
+                  busy || limit || (create && model === "krea" && !testing)
+                }
+                onClick={!busy && !ready && !create && sample ? pick : run}
+              >
+                {busy ? (
+                  <LoaderCircle className="spin" />
+                ) : !ready && !create && sample ? (
+                  <ImagePlus />
+                ) : ready ? (
+                  <Sparkles />
+                ) : (
+                  <CloudDownload />
+                )}
+                {busy
+                  ? "正在处理"
+                  : !ready && !create && sample
+                    ? "打开自己的图片"
+                    : ready
+                      ? !create && many
+                        ? "批量增强 · " + pics.length + " 张"
+                        : create && mask
+                          ? "重绘选区"
+                          : refine
+                            ? "开始分块精修"
+                            : create && draftNoise !== null
+                              ? "开始精修"
+                              : "开始" + title
+                      : !st?.runtime
+                        ? "准备本地" + (create ? "创作" : "增强")
+                        : st.plans[key].problem
+                          ? "查看安装问题"
+                          : st.plans[key].resume
+                            ? st.plans[key].download
+                              ? "继续下载 · " + fmt(st.plans[key].download)
+                              : "继续校验"
+                            : "下载模型 · " + size(st.packs[key])}
+              </button>
+              {!busy && !ready && !create && sample ? (
+                <button className="tiny sampleInstall" onClick={run}>
+                  <CloudDownload />
+                  准备本地增强
+                </button>
+              ) : (
+                <small>
+                  <ShieldCheck />{" "}
+                  {ready
+                    ? st?.compact
+                      ? "轻量模式 · 仅在本机运行"
+                      : "仅在本机运行"
+                    : "按需下载 · 不上传图片"}
+                </small>
+              )}
+            </div>
+          </aside>
+        </main>
+      ) : (
+        <section className="list">
+          <div className="wrap">
+            <div className="flex items-center justify-between">
+              <h1>{page === "models" ? "模型管理" : "本地作品"}</h1>
+              <button
+                className="bordered"
+                onClick={() => folder(page === "models" ? "models" : "output")}
+              >
+                <FolderOpen />
+                打开目录
+              </button>
+            </div>
+            {notice}
+            {page === "models" ? (
+              <>
+                <p>
+                  逐项安装，下载前可查看完整文件清单。文件通过 SHA-256
+                  校验后才会加载。
+                </p>
+                <article>
+                  <div className="sym">
+                    <Cpu />
+                  </div>
+                  <div>
+                    <h3>ComfyUI Portable</h3>
+                    <p>本地引擎 · v0.50.0 · Windows NVIDIA</p>
+                  </div>
+                  <small>{installSize("runtime", "约 1.97 GB")}</small>
+                  <button className="bordered" onClick={() => setup("runtime")}>
+                    {installStatus("runtime", !!st?.runtime, "安装")}
+                    <ChevronRight />
+                  </button>
+                </article>
+                {st &&
+                  Object.entries(st.packs).map(([k, m]) => (
+                    <article key={k}>
+                      <div className="sym">
+                        <Layers />
+                      </div>
+                      <div>
+                        <h3>
+                          {m.title} {k === "krea" && <small>实验</small>}
+                        </h3>
+                        <p>
+                          {m.precision} · {desc[k as Key]}
+                        </p>
+                      </div>
+                      <small>{installSize(k as Key, size(m))}</small>
+                      <button
+                        className="bordered"
+                        onClick={() => setup(k as Key)}
+                      >
+                        {installStatus(k as Key, m.ready, "详情")}
+                        <ChevronRight />
+                      </button>
+                    </article>
+                  ))}
+              </>
+            ) : (
+              <>
+                <p>
+                  在这里查看最近 250
+                  张作品。点击图片继续编辑，文件夹内保留全部原始输出。
+                </p>
+                {!!st?.gallery.length && (
+                  <div className="row gallerytools">
+                    <input
+                      className="field"
+                      type="search"
+                      placeholder="搜索提示词、文件名或模型"
+                      value={query}
+                      onChange={(e) => search(e.target.value)}
+                    />
+                    <button
+                      className="bordered"
+                      aria-pressed={stars}
+                      onClick={() => starOnly(!stars)}
+                    >
+                      <Star fill={stars ? "currentColor" : "none"} />
+                      仅看收藏
+                    </button>
+                  </div>
+                )}
+                {!st?.gallery.length ? (
+                  <div className="empty">
+                    <Images size={40} />
+                    你的第一张作品将出现在这里
+                    <button className="bordered" onClick={() => go("enhance")}>
+                      去增强 <ArrowRight />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="gallery">
+                    {!visible?.length && <p>没有符合条件的作品</p>}
+                    {visible?.map((h) => (
+                      <div key={h.file}>
+                        <button disabled={busy} onClick={() => restore(h)}>
+                          <Thumbnail file={h.file} />
+                        </button>
+                        <div className="flex justify-between items-center">
+                          <span
+                            title={
+                              (h.prompt || h.file) +
+                              (h.rescue
+                                ? " · 省显存重试"
+                                : h.compact
+                                  ? " · 轻量模式"
+                                  : "")
+                            }
+                          >
+                            {artLabel(h, st)}{" "}
+                            {h.seconds !== undefined && (
+                              <small>{Math.ceil(h.seconds)} 秒</small>
+                            )}
+                          </span>
+                          <div className="row">
+                            {h.group &&
+                              st.gallery.some(
+                                (x) => x.file !== h.file && x.group === h.group,
+                              ) && (
+                                <button
+                                  title="导出本批次"
+                                  onClick={() => batchZip(h.group!).catch(err)}
+                                >
+                                  <Archive />
+                                </button>
+                              )}
+                            <button
+                              title={h.star ? "取消收藏" : "收藏"}
+                              aria-pressed={!!h.star}
+                              onClick={() => favorite(h)}
+                            >
+                              <Star fill={h.star ? "currentColor" : "none"} />
+                            </button>
+                            <button
+                              title="导出"
+                              onClick={() =>
+                                output(h.file)
+                                  .then((pic) => {
+                                    save(pic);
+                                    setTimeout(
+                                      () => URL.revokeObjectURL(pic.src),
+                                      30000,
+                                    );
+                                  })
+                                  .catch(err)
+                              }
+                            >
+                              <Download />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </section>
+      )}
+      {pair && (
+        <Pick
+          pair={pair}
+          close={() => setPair(null)}
+          get={async (file) => (await api("output/" + file)).blob()}
+          save={storeComposition}
+          recent={
+            st
+              ? st.gallery
+                  .filter(
+                    (h) =>
+                      h.file !== pair.base.local &&
+                      h.file !== pair.variant?.local &&
+                      sameSize(
+                        h,
+                        (pair.variant || pair.base).w,
+                        (pair.variant || pair.base).h,
+                      ),
+                  )
+                  .slice(0, 24)
+                  .map((h) => ({ file: h.file, label: artLabel(h, st) }))
+              : []
+          }
+        />
+      )}
+      {book && (
+        <Presets
+          current={currentRecipe()}
+          masked={!!mask}
+          reference={imageRef ?? undefined}
+          files={st?.loras ?? []}
+          call={call}
+          close={() => openBook(false)}
+          apply={applyRecipe}
+        />
+      )}
+      {flow && (
+        <WorkflowDialog
+          data={flow}
+          close={() => setFlow(null)}
+          apply={applyFlow}
+          stage={stageBlob}
+          api={api}
+        />
+      )}
+      {edit && (
+        <LocalEdit
+          photo={edit}
+          shape={shape}
+          existing={edit === imageRef ? mask : null}
+          close={() => retouch(null)}
+          apply={(m) => {
+            setReference(edit);
+            setTileMode(false);
+            setDraftNoise(null);
+            setMask(m);
+            setArt(null);
+            retouch(null);
+            msg("选区已保存，确认描述后点「重绘选区」");
+          }}
+        />
+      )}
+      {panel && (
+        <div
+          className="overlay"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) dismissPanel();
+          }}
+        >
+          {(panel === "looks" || pendingWords !== null) && (
+            <Looks
+              draft={pendingWords ?? prompt}
+              look={look}
+              light={light}
+              krea={model === "krea"}
+              close={dismissPanel}
+              returnTo={
+                pendingWords === null
+                  ? undefined
+                  : panel === "words"
+                    ? "返回选词"
+                    : "返回提词"
+              }
+              use={applyPrompt}
+              msg={msg}
+            />
+          )}
+          <div style={{ display: pendingWords === null ? "contents" : "none" }}>
+            {panel === "words" ? (
+              <Words
+                draft={prompt}
+                close={() => popup(null)}
+                apply={applyPrompt}
+                next={toLooks}
+              />
+            ) : (
+              panel === "reader" && (
+                <Reader
+                  initial={readerStart}
+                  next={toLooks}
+                  token={token}
+                  files={st?.loras || []}
+                  info={st?.hints || {}}
+                  layers={layers}
+                  draft={prompt}
+                  look={look}
+                  light={light}
+                  krea={model === "krea"}
+                  close={() => popup(null)}
+                  use={applyPrompt}
+                  msg={msg}
+                  src={
+                    imageRef?.src ||
+                    art?.src ||
+                    (input !== example ? input.src : undefined)
+                  }
+                  installed={!!st?.packs.tagger?.ready}
+                  busy={busy}
+                  cancel={() => call("cancel", { id: job.id }).catch(err)}
+                  install={() => start({ action: "install", key: "tagger" })}
+                  error={failed ? job.label : undefined}
+                  progress={
+                    job.label +
+                    (job.total
+                      ? " · " +
+                        Math.round((100 * (job.done || 0)) / job.total) +
+                        "%"
+                      : "")
+                  }
+                />
+              )
+            )}
+          </div>
+        </div>
+      )}
+      {dialog && (
+        <div
+          className="overlay"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) show(null);
+          }}
+        >
+          <div className="modal" role="dialog" aria-modal="true">
+            <button
+              className="close"
+              onClick={() => show(null)}
+              aria-label="关闭"
+            >
+              <X />
+            </button>
+            {dialog === "replaceRef" ? (
+              <>
+                <h2>用当前图片作参考？</h2>
+                <p>
+                  原有描述会保留。
+                  {model === "krea"
+                    ? "这会切换到支持参考图的光辉 XL，清空已选的 LoRA 和种子。"
+                    : "这会替换创作页的参考图并清除原选区。"}
+                  已保存的作品不受影响。
+                </p>
+                <button className="primary" onClick={fromEnhance}>
+                  继续创作
+                </button>
+                <button className="tiny" onClick={() => show(null)}>
+                  取消
+                </button>
+              </>
+            ) : dialog === "help" ? (
+              <>
+                <h2>从一张图片开始</h2>
+                <h3>01　打开图片</h3>
+                <p>
+                  拖入或粘贴图片。选「提取描述」可接着选画风，选「用作参考」会保留部分原图构图。没有素材时，在创作页用「中文选词」写描述。
+                </p>
+                <h3>体验对比</h3>
+                <p>
+                  「夏夜花火」左侧为输入图，右侧为 Real-ESRGAN 两倍超分结果。放大画布后仍可拖动中线对比。
+                </p>
+                <h3>局部取用</h3>
+                <p>
+                  点画布上方的「局部取用」。用取用笔留下增强版的细节，还原笔恢复底图。也能添加同尺寸改图。按空格看当前来源。校验以本次底图为准，放大后对照的是目标尺寸的普通缩放图。
+                </p>
+                <h3>02　准备模型</h3>
+                <p>
+                  在「模型」安装本地引擎和需要的模型。建议先选 Real-ESRGAN
+                  Anime。首次下载需要联网，之后可以离线处理。
+                </p>
+                <h3>03　导入与导出</h3>
+                <p>
+                  可拖入或粘贴，增强保留透明度，参考图铺白底。每批最多 12
+                  张，单张输入限 350 万像素。完成后导出
+                  PNG，作品自动保留在本机。
+                </p>
+                <h3>04　开始创作</h3>
+                <p>
+                  截图可在「从图提词」中框选画面。选择画风时可以保留自己写的描述。在高级选项里切换模型。若使用
+                  LoRA，请把适配当前模型的 .safetensors 放入 LoRA 目录并刷新。
+                </p>
+                <h3>05　试画与局部重绘</h3>
+                <p>
+                  光辉可选 512×512
+                  试画。文生图试画完成后，点「试画精修」可把成图带到
+                  768×768，确认再运行。导入参考图后点「局部重绘」，用画笔涂出想改的区域。确认选区和描述后再执行。换尺寸会清除选区。
+                </p>
+                <h3>06　分块精修</h3>
+                <p>
+                  使用 512 方图作参考时，选 768 或 1024
+                  方图即可勾选。每块独立采样，过渡处混合。可能出现接痕，先从 768
+                  试起。专业版可调整原图配色强度。
+                </p>
+                <h3>07　切换界面</h3>
+                <p>
+                  设置里选择专业版，点增强或创作旁的「工作流」可查看处理步骤、调整参数和导出。切回极简版会沿用已应用的参数，点「自定参数
+                  · 还原」可重置。
+                </p>
+                <h3>08　复用配方</h3>
+                <p>
+                  点画面描述旁的「配方」，命名后点「保存当前」。下次可以整套使用，或勾选「保留当前画面描述」。配方存在本机，不保存图片和选区。
+                </p>
+                <button className="primary" onClick={() => show(null)}>
+                  知道了
+                </button>
+              </>
+            ) : dialog === "settings" ? (
+              <>
+                <h2>设置</h2>
+                <ModeChoice
+                  pro={professional}
+                  busy={switching || !st}
+                  change={changeMode}
+                />
+                <h3>本机信息</h3>
+                <p>ImageFusion Studio　1.0.2 · Windows x64</p>
+                <section className="spec">
+                  {[
+                    ["独立显卡", hw?.gpu || "未检测到 NVIDIA"],
+                    [
+                      "可用 / 总显存",
+                      hw?.vram
+                        ? gib(hw.vfree) + " / " + gib(hw.vram)
+                        : "未识别",
+                    ],
+                    [
+                      "可用 / 总内存",
+                      hw?.ram ? gib(hw.free) + " / " + gib(hw.ram) : "未识别",
+                    ],
+                    ["可用磁盘", hw ? gib(hw.disk) : "—"],
+                    ["引擎", st?.runtime ? "已安装" : "未安装"],
+                  ].map(([x, y]) => (
+                    <div key={x}>
+                      <span>{x}</span>
+                      <strong>{y}</strong>
+                    </div>
+                  ))}
+                </section>
+                <p>
+                  单次只运行一个任务。任务结束后关闭推理进程，释放资源。再次启动会需要一些时间。
+                </p>
+                {st?.compact && (
+                  <p className="lite">
+                    <Zap />
+                    自动轻量模式 · 逐张处理，分块编解码
+                  </p>
+                )}
+                {st && latest && (
+                  <section className="diag">
+                    <div className="row">
+                      <strong>最近任务 · {st.packs[latest.key]?.title}</strong>
+                      <button
+                        className="tiny"
+                        onClick={() => {
+                          const a = document.createElement("a");
+                          const u = URL.createObjectURL(
+                            new Blob([JSON.stringify(st.runs, null, 2)], {
+                              type: "application/json",
+                            }),
+                          );
+                          a.href = u;
+                          a.download = "ImageFusion-runs.json";
+                          a.click();
+                          setTimeout(() => URL.revokeObjectURL(u), 30000);
+                        }}
+                      >
+                        <Download />
+                        导出记录
+                      </button>
+                    </div>
+                    <p>
+                      {latest.state === "success"
+                        ? "成功"
+                        : latest.state === "cancelled"
+                          ? "已取消"
+                          : "未完成"}{" "}
+                      · {latest.duration} 秒 · 保存 {latest.completed} 张
+                      {latest.retry ? " · 尝试过省显存重试" : ""}
+                    </p>
+                    {!!(latest.samples || latest.gpuSamples) && (
+                      <p>
+                        整机占用采样最高值
+                        <br />
+                        显存 {gib(latest.vramPeak || 0)} · 内存{" "}
+                        {gib(latest.ramPeak || 0)}
+                      </p>
+                    )}
+                    <p>
+                      最近 10
+                      次任务保存在本机，记录不含图片、路径和提示词。采样可能漏掉瞬时峰值。
+                    </p>
+                  </section>
+                )}
+                {st?.runtime && (
+                  <div className="diag">
+                    <div className="row">
+                      <strong>本地引擎</strong>
+                      <button
+                        className="bordered"
+                        disabled={busy || !hw?.windows}
+                        onClick={() =>
+                          start({ action: "check", key: "runtime" })
+                        }
+                      >
+                        <Cpu />
+                        检测环境
+                      </button>
+                    </div>
+                    {st.diagnostics ? (
+                      <p>
+                        CUDA {st.diagnostics.cuda} · PyTorch{" "}
+                        {st.diagnostics.torch}
+                        <br />
+                        {Object.keys(st.diagnostics.missing).length
+                          ? "缺少 " +
+                            Object.values(st.diagnostics.missing)
+                              .flat()
+                              .join("、")
+                          : "显卡计算和工作流节点检查通过"}
+                      </p>
+                    ) : (
+                      <p>检测显卡计算和工作流节点，不下载模型。</p>
+                    )}
+                  </div>
+                )}
+                <div className="flex gap-3 mt-5">
+                  <button
+                    className="bordered"
+                    onClick={() => {
+                      refresh();
+                      msg("正在重新读取硬件");
+                    }}
+                  >
+                    <RefreshCw />
+                    刷新
+                  </button>
+                  <button className="bordered" onClick={() => show("exit")}>
+                    <Power />
+                    退出工作室
+                  </button>
+                </div>
+              </>
+            ) : dialog === "exit" ? (
+              <>
+                <h2>退出工作室？</h2>
+                <p>
+                  {busy
+                    ? "将停止当前任务，未完成的下载可以稍后继续。"
+                    : "将停止本地服务，已保存的图片不会丢失。"}
+                </p>
+                <button
+                  className="primary"
+                  onClick={() =>
+                    call("quit", {})
+                      .then(() => {
+                        releaseWindow();
+                        end(true);
+                      })
+                      .catch(err)
+                  }
+                >
+                  确认退出
+                </button>
+              </>
+            ) : dialog === "offline" ? (
+              <>
+                <h2>未连接本地服务</h2>
+                <p>请解压完整文件夹后使用 Start.cmd 启动软件。</p>
+              </>
+            ) : (
+              <>
+                <h2>{target?.title || "安装本地引擎"}</h2>
+                {target ? (
+                  <>
+                    <p>
+                      {target.precision} · {desc[dialog as Key]}
+                    </p>
+                    <div className="files">
+                      {target.files.map((f) => (
+                        <div key={f.file}>
+                          <span>{f.file}</span>
+                          <b>{fmt(f.size)}</b>
+                        </div>
+                      ))}
+                    </div>
+                    <p>
+                      下载总量 {size(target)}。仅下载以上文件。请先阅读
+                      <a target="_blank" rel="noreferrer" href={target.source}>
+                        模型说明与许可 ↗
+                      </a>
+                      。已下载的权重可按清单目录放入 data/models。
+                    </p>
+                    {dialog === "krea" && (
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={testing}
+                          onChange={(e) => optIn(e.target.checked)}
+                        />
+                        确认试用 NVFP4，了解内存不足可能导致任务失败
+                      </label>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <p>Windows x64 · NVIDIA 显卡</p>
+                    <div className="files">
+                      <div>
+                        ComfyUI Portable v0.50.0 <b>约 1.97 GB</b>
+                      </div>
+                      <div>
+                        7-Zip 解压工具 <b>0.60 MB</b>
+                      </div>
+                    </div>
+                    <p>
+                      从 GitHub 官方发布页下载并校验，自动解压至
+                      data/runtime。仅安装引擎需预留 13 GB。
+                      {optional && withModel
+                        ? "含模型建议预留 " +
+                          Math.ceil(
+                            13 +
+                              optional.files.reduce((n, f) => n + f.size, 0) /
+                                1e9,
+                          ) +
+                          " GB。"
+                        : "本次只下载引擎。"}
+                    </p>
+                    {optional && (
+                      <>
+                        <label className="check">
+                          <input
+                            type="checkbox"
+                            checked={withModel}
+                            onChange={(e) => bundle(e.target.checked)}
+                          />
+                          同时安装 {optional.title} · {size(optional)}
+                        </label>
+                        {withModel && (
+                          <p>
+                            {optional.precision} · 仅添加当前模型。
+                            <a
+                              target="_blank"
+                              rel="noreferrer"
+                              href={optional.source}
+                            >
+                              模型说明与许可 ↗
+                            </a>
+                          </p>
+                        )}
+                      </>
+                    )}
+                    {!hw?.gpu && (
+                      <p className="caution">
+                        暂未检测到 NVIDIA 独显，请先检查驱动。
+                      </p>
+                    )}
+                  </>
+                )}
+                {estimate && (
+                  <div className="checkPlan">
+                    <span>
+                      本次还需下载{" "}
+                      <strong>
+                        {downloadBytes ? fmt(downloadBytes) : "0 B"}
+                      </strong>
+                    </span>
+                    <span>
+                      磁盘可用 <strong>{fmt(hw?.disk || 0)}</strong>
+                    </span>
+                    {(!!estimate.resume || !!extraPlan?.resume) && (
+                      <small>
+                        已保留 {fmt(estimate.resume + (extraPlan?.resume || 0))}
+                        {downloadBytes ? "，可继续下载" : "，等待校验"}
+                      </small>
+                    )}
+                    {issue && <p className="caution">{issue}</p>}
+                  </div>
+                )}
+                <button
+                  disabled={
+                    busy ||
+                    !!issue ||
+                    (!target && (!hw?.windows || !!st?.runtime)) ||
+                    (dialog === "krea" && !testing)
+                  }
+                  className="primary"
+                  onClick={() =>
+                    start({
+                      action: "install",
+                      key: dialog,
+                      withModel: optional && withModel ? key : undefined,
+                      experimental: testing,
+                    })
+                  }
+                >
+                  <CloudDownload />
+                  {target?.ready
+                    ? "重新校验"
+                    : !target && st?.runtime
+                      ? "已安装"
+                      : !target && !hw?.windows
+                        ? "仅支持 Windows x64"
+                        : estimate?.resume || extraPlan?.resume
+                          ? downloadBytes
+                            ? "继续下载"
+                            : "继续校验"
+                          : optional && withModel
+                            ? "确认下载 · " + fmt(downloadBytes)
+                            : "确认下载"}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {warn && (
+        <div className="toast" role="status">
+          {warn}
+        </div>
+      )}
+    </div>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
