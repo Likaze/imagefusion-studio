@@ -28,7 +28,7 @@ VIAddVersionKey "LegalCopyright" "ImageFusion Studio contributors"
 !define MUI_ICON "payload\tools\mica.ico"
 !define MUI_UNICON "payload\tools\mica.ico"
 !define MUI_ABORTWARNING
-!define MUI_DIRECTORYPAGE_TEXT_TOP "安装到当前用户，自动创建桌面和开始菜单快捷方式。引擎和模型按需下载，请选择空间充足的盘。请使用独立目录，不要覆盖旧便携版。"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "升级安装版请先退出工作室，选择原安装目录。安装程序会保留 data 下的模型、作品和设置。新装会创建桌面和开始菜单快捷方式。请勿覆盖便携版。"
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckDirectory
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -145,11 +145,13 @@ Section "ImageFusion Studio"
   ${EndIf}
   ClearErrors
   WriteINIStr "${MARK}" "Setup" "App" "${OWNER}"
-  WriteINIStr "${MARK}" "Setup" "Version" "${VERSION}"
   WriteINIStr "${MARK}" "Setup" "Link" "$LinkName"
   IfErrors failed
   SetOverwrite on
   File /r "payload\*"
+  IfErrors failed
+  WriteINIStr "${MARK}" "Setup" "Version" "${VERSION}"
+  IfErrors failed
   SetOutPath "$INSTDIR"
   ClearErrors
   WriteUninstaller "$INSTDIR\Uninstall.exe"

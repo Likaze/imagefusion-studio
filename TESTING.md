@@ -1,5 +1,23 @@
 # ImageFusion Studio 测试记录和实机验收
 
+## 2.0.5 检查范围
+
+- test_multiref.py 检查 2–6 张 SDXL 输入的顺序、五种融合方式、控制图与底图分支、选择上限和无效配置。
+- ui_sdxl.py 使用本地占位文件检查极简版与专业版、自定义尺寸、两张及六张图片导出、草稿恢复、单图移除及模型切换。
+- 自动检查不下载模型、不执行第三方推理插件。Windows 安装与卸载、GPU 推理、显存和出图效果需另行实测。
+
+## 2.0.4 本地检查
+
+- Linux 已通过 111 个 Python 测试、18 个 Node 测试和 Chromium 的 ui_krea、ui_recovery、ui_language、ui_delete、ui_enhance 检查。
+- ui_krea.py 依次验证 1–6 张图片的 ZIP、模型切换、单张移除、6 张草稿恢复和返回重绘。test_multiref.py 逐张追踪采样器的参考图连接与顺序，模拟模型执行，验证第 7 张被拒绝、工程图片持久化及队列清理。
+- 没有实际运行 GPU 推理。请在 Windows 实机检查覆盖安装、显存、出图质量与耗时。建议固定种子和描述，先试一张，再试两张，确认显存余量后再增加参考图。
+
+## 2.0.3 本地检查
+
+- 在 Linux 上构建前端，运行 108 个 Python 测试、18 个 Node 测试。新增用例检查不同精度的文件选择、画布与参考参数、删除保护和移动失败回滚。
+- Chromium 的 ui_delete.py 验证取消、删除、刷新和回收文件。ui_krea.py 覆盖尺寸对齐、图生图、五层 LoRA、INT8 画风参考、工程重开和 NVFP4 遮罩工作流导出。
+- 测试使用工作流和本地样本，没有执行 GPU 推理。Windows 上的安装、覆盖更新、快捷方式与 WebView2 窗口仍需实机验收。
+
 ## 2.0.2
 
 - Linux 通过 TypeScript 构建、102 项 Python 测试、18 项 Node 测试和六组 Chromium 回归。新增 tests/ui_enhance.py 覆盖模型切换、两种模式的 2× 与 4×、手输 2.25×、超限提示、批量校验及工作流导出。

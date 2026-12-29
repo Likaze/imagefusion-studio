@@ -2,11 +2,24 @@
 
 import json
 import guidance
-from image_limits import target
+from image_limits import MAX_STYLE_REFS, target, input_size
 from pathlib import Path, PureWindowsPath
 
 PACKS = json.loads(Path(__file__).with_name("models.json").read_text(encoding="utf-8"))
-SHAPES = ((768, 768), (768, 1024), (1024, 768), (1024, 1024))
+KREA_PACKS = {k: {**p, "files": p["files"] + PACKS["krea"]["files"][1:]}
+              for k, p in guidance.KREA_EXTRAS.items() if k != "kreaStyle"}
+KREA_PACKS["kreaStyle"] = guidance.KREA_EXTRAS["kreaStyle"]
+STYLE_LORA = Path(KREA_PACKS["kreaStyle"]["files"][0]["file"]).name
+
+
+def weights_for(key, guide):
+    if key != "krea":
+        return [] if "checkpoint" in guide else PACKS[key]["files"]
+    variant = guide.get("variant", "krea")
+    base = PACKS["krea"] if variant == "krea" else KREA_PACKS[variant]
+    return base["files"] + (KREA_PACKS["kreaStyle"]["files"] if guide.get("styleRef") else [])
+
+
 SCALES = frozenset({"fast", "detail"})
 
 
@@ -14,13 +27,13 @@ SCALES = frozenset({"fast", "detail"})
 # A profile changes values on existing nodes, never node names or filenames.
 OPTIONS = {
     "anime": {"steps", "cfg", "sampler", "scheduler"},
-    "krea": {"steps"},
+    "krea": {"steps", "sampler", "scheduler"},
     "fast": {"filter"},
     "detail": {"color"},
 }
 CHOICES = {
-    "sampler": ("dpmpp_2m", "euler", "euler_ancestral"),
-    "scheduler": ("karras", "normal", "simple"),
+    "sampler": ("dpmpp_2m", "euler", "euler_ancestral", "er_sde"),
+    "scheduler": ("karras", "normal", "simple", "beta"),
     "filter": ("lanczos", "bicubic", "area"),
     "color": ("lab", "wavelet", "adain", "none"),
 }
@@ -38,7 +51,7 @@ def validate_tuning(key, tuning, refine=False):
     if "steps" in tuning:
         steps = tuning["steps"]
         if type(steps) is not int or not 4 <= steps <= (
-            12 if key == "krea" or refine else 40
+            12 if refine else 40
         ):
             raise ValueError("采样步数超出可选范围")
     if "match" in tuning:
@@ -76,8 +89,14 @@ def graph(key, job, image=None):
     nodes = {}
     areas = guidance.areas(job.get("areas"), key, job.get("refine"))
     guide = guidance.validate(job.get("guide"), key, image, job.get("refine"))
-    if guide.get("guideOnly") and job.get("_mask"):
+    style_ref = guide.get("styleRef", False)
+    if (style_ref or guide.get("guideOnly")) and job.get("_mask"):
         raise ValueError("仅参考模式不能同时使用选区")
+    refs = job.get("_refs", [])
+    if (not isinstance(refs, list) or len(refs) >= MAX_STYLE_REFS or (refs and (not guidance.supports_group(key, guide) or job.get("_mask")))
+            or any(not isinstance(name, str) or PureWindowsPath(name).name != name
+                   or not name.endswith(".png") for name in refs)):
+        raise ValueError("多图需要画风参考或 IP-Adapter，最多六张，不能同时使用选区")
     refine = job.get("refine", False)
     tuning = validate_tuning(key, job.get("tuning", {}), refine)
     if refine and (
@@ -134,17 +153,19 @@ def graph(key, job, image=None):
 
     mask = job.get("_mask")
     if mask and (
-        key != "anime"
+        key not in ("anime", "krea")
         or not image
         or Path(mask).name != mask
         or "/" in mask
         or "\\" in mask
     ):
-        raise ValueError("选区需要匹配的光辉参考图")
+        raise ValueError("选区需要匹配的参考图")
     seed = job.get("seed")
     if type(seed) is not int or not 0 <= seed < 2**53:
         raise ValueError("种子超出范围")
     names = [Path(x["file"]).name for x in PACKS[key]["files"]]
+    if key == "krea":
+        names = [Path(x["file"]).name for x in weights_for(key, guide)]
     small = job.get("rescue") or job.get("compact")
     tiled = dict(
         tile_size=320 if job.get("rescue") else (384 if small else 512),
@@ -198,18 +219,23 @@ def graph(key, job, image=None):
         prompt = job["prompt"].strip()
         if not prompt or len(prompt) > 2400:
             raise ValueError("请输入 1 到 2400 字的提示词")
-        w, h = job["shape"]
+        w, h = input_size(job["shape"])
+        if min(w, h) < 16 or w % 8 or h % 8:
+            raise ValueError("宽高至少 16 px，且必须为 8 的倍数")
+        if key == "krea":
+            if image and not style_ref and "denoise" not in job:
+                raise ValueError("请设置 Krea 重绘强度")
+            if mask and list(job.get("inputSize", [])) != [w, h]:
+                raise ValueError("选区和图片尺寸不一致")
         quick = key == "anime" and (w, h) == (512, 512)
-        if not quick and (w, h) not in SHAPES:
-            raise ValueError("请选择预设尺寸")
         if key == "anime":
             model = node(
                 "CheckpointLoaderSimple", ckpt_name=guide.get("checkpoint", names[0])
             )
             clip, vae = output(model, 1), output(model, 2)
         else:
-            if image or job.get("lora"):
-                raise ValueError("Krea 试验模式仅支持文生图")
+            if job.get("lora"):
+                raise ValueError("请用 LoRA 混合选择 Krea 文件")
             model = node("UNETLoader", unet_name=names[0], weight_dtype="default")
             clip = node(
                 "CLIPLoader", clip_name=names[1], type="krea2", device="default"
@@ -218,8 +244,8 @@ def graph(key, job, image=None):
         stack = job.get("layers", [])
         if job.get("lora"):
             stack = [dict(file=job["lora"], strength=job.get("strength", 0.65))]
-        if len(stack) > 3 or len({x["file"] for x in stack}) != len(stack):
-            raise ValueError("每个 LoRA 只选一次，最多三项")
+        if len(stack) > (5 if key == "krea" else 3) or len({x["file"] for x in stack}) != len(stack):
+            raise ValueError("每个 LoRA 只选一次，Krea 最多五项，SDXL 最多三项")
         for layer in stack:
             # Previews can be exported before an engine is installed. Never let an
             # absolute machine path escape through the exported LoRA name.
@@ -230,8 +256,10 @@ def graph(key, job, image=None):
                 or relative.suffix.lower() != ".safetensors"
             ):
                 raise ValueError("请选择本地 LoRA 目录中的 safetensors 文件")
+            if relative.name.lower() == STYLE_LORA:
+                raise ValueError("请在 Krea 参考图下选择「画风参考」，无需手动叠加专用 LoRA")
             strength = float(layer["strength"])
-            if not 0 <= strength <= 1:
+            if not (-2 <= strength <= 2 if key == "krea" else 0 <= strength <= 1):
                 raise ValueError("LoRA 权重超出范围")
             if key == "anime":
                 model = node(
@@ -250,11 +278,31 @@ def graph(key, job, image=None):
                     lora_name=layer["file"],
                     strength_model=strength,
                 )
-        pos = node("CLIPTextEncode", text=prompt, clip=clip)
-        pos = guidance.regional(node, pos, clip, areas)
-        if image:
+        if style_ref:
+            # Comfy-Org image_krea2_turbo_int8_image_style_reference, direct prompt.
+            model = node("LoraLoaderModelOnly", model=model, lora_name=STYLE_LORA,
+                         strength_model=guide["weight"])
+            model = node("ModelSamplingFlux", model=model, max_shift=1.15,
+                         base_shift=0.5, width=w, height=h)
+            # The template encoder has three image inputs. Append further
+            # independent VAE latents using Comfy's native edit-model node.
+            images = [src] + [node("LoadImage", image=name) for name in refs]
+            slots = {f"image{i}": im for i, im in enumerate(images[:3], 1)}
+            pos = node("TextEncodeQwenImageEditPlus", clip=clip, prompt=prompt,
+                       vae=vae, **slots)
+            for extra in images[3:]:
+                resized = node("ImageScaleToTotalPixels", image=extra,
+                               upscale_method="area", megapixels=1.0, resolution_steps=8)
+                encoded = node("VAEEncode", pixels=resized, vae=vae)
+                pos = node("ReferenceLatent", conditioning=pos, latent=encoded)
+            pos = node("FluxKontextMultiReferenceLatentMethod", conditioning=pos,
+                       reference_latents_method="index_timestep_zero")
+        else:
+            pos = node("CLIPTextEncode", text=prompt, clip=clip)
+            pos = guidance.regional(node, pos, clip, areas)
+        if image and not style_ref:
             pixels = src if mask else scale(src, w, h, "center")
-        if image and not guide.get("guideOnly"):
+        if image and not style_ref and not guide.get("guideOnly"):
             latent = (
                 node("VAEEncodeTiled", pixels=pixels, vae=vae, **tiled)
                 if small or refine
@@ -276,7 +324,15 @@ def graph(key, job, image=None):
                 raise ValueError("请检查重绘强度和负面词")
             neg = node("CLIPTextEncode", text=negative, clip=clip)
             if guide and image:
-                model, pos, neg = guidance.apply(node, guide, model, pos, neg, pixels)
+                # Keep the first image as the sole img2img/ControlNet source.
+                # IPAdapterAdvanced accepts a batch of equally sized square crops.
+                batch = None
+                if refs:
+                    batch = scale(src, 512, 512, "center")
+                    for name in refs:
+                        crop = scale(node("LoadImage", image=name), 512, 512, "center")
+                        batch = node("ImageBatch", image1=batch, image2=crop)
+                model, pos, neg = guidance.apply(node, guide, model, pos, neg, pixels, batch)
             if refine and denoise > 0.4:
                 raise ValueError("分块精修的重绘强度最高为 40%")
 
@@ -296,6 +352,9 @@ def graph(key, job, image=None):
 
             out = quadrants(node, draw, latent, w) if refine else draw(latent)
         else:
+            denoise = job.get("denoise", 0.55) if image and not style_ref else 1.0
+            if type(denoise) not in (int, float) or not 0.1 <= denoise <= 1:
+                raise ValueError("重绘强度应在 10% 到 100% 之间")
             out = sample(
                 model,
                 pos,
@@ -303,6 +362,9 @@ def graph(key, job, image=None):
                 latent,
                 tuning.get("steps", 8),
                 1.0,
+                denoise,
+                tuning.get("sampler", "euler"),
+                tuning.get("scheduler", "simple"),
             )
         final = node("VAEDecodeTiled", samples=out, vae=vae, **tiled)
         if refine and tuning.get("match", 0.7):

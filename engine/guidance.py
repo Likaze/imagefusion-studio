@@ -2,6 +2,12 @@
 
 from pathlib import PureWindowsPath
 import re
+import json
+from pathlib import Path
+
+# Fixed Comfy-Org file list. Precision selection never accepts a client path.
+KREA_EXTRAS = json.loads(Path(__file__).with_name("krea.json").read_text(encoding="utf-8"))
+KREA_MODELS = (set(KREA_EXTRAS) - {"kreaStyle"}) | {"krea"}
 
 FOLDERS = {
     "checkpoint": "checkpoints",
@@ -58,13 +64,37 @@ def catalog(base, default):
     return resources
 
 
+def supports_group(key, guide):
+    return isinstance(guide, dict) and (
+        (key == "krea" and guide.get("styleRef") is True)
+        or (key == "anime" and bool(guide.get("adapter") and guide.get("vision")))
+    )
+
+
 def validate(value, key, reference, refine):
     if value is None or value == {}:
         return {}
+    if key == "krea":
+        if not isinstance(value, dict) or value.keys() - {"variant", "styleRef", "weight"}:
+            raise ValueError("Krea 参考参数无效")
+        variant = value.get("variant", "krea")
+        if not isinstance(variant, str) or variant not in KREA_MODELS:
+            raise ValueError("请重新选择 Krea 精度")
+        result = dict(variant=variant)
+        if type(value.get("styleRef", False)) is not bool:
+            raise ValueError("请选择参考方式")
+        if value.get("styleRef"):
+            if not reference:
+                raise ValueError("画风参考需要一张参考图")
+            weight = value.get("weight", 1.0)
+            if type(weight) not in (int, float) or not 0 < weight <= 2:
+                raise ValueError("画风参考权重应大于 0 且不超过 2")
+            result.update(styleRef=True, weight=weight)
+        return result
     if (
         not isinstance(value, dict)
         or key != "anime"
-        or value.keys() - set(FOLDERS) - {"kind", "weight", "influence", "guideOnly"}
+        or value.keys() - set(FOLDERS) - {"kind", "weight", "influence", "guideOnly", "combine"}
     ):
         raise ValueError("只接受 SDXL 的本地参考控制")
     result = {}
@@ -75,6 +105,11 @@ def validate(value, key, reference, refine):
             result[field] = value[field]
     if ("adapter" in result) != ("vision" in result):
         raise ValueError("IP-Adapter 需要对应的 CLIP Vision")
+    if "adapter" in result:
+        combine = value.get("combine", "average")
+        if combine not in ("average", "norm average", "concat", "add", "subtract"):
+            raise ValueError("请选择 IP-Adapter 支持的融合方式")
+        result["combine"] = combine
     if "control" in result or "adapter" in result:
         if not reference or refine:
             raise ValueError("请导入参考图并关闭分块精修")
@@ -98,7 +133,7 @@ def require(value, local, permit):
         raise ValueError("需手动安装并确认信任 ComfyUI_IPAdapter_plus")
 
 
-def apply(node, settings, model, pos, neg, pixels):
+def apply(node, settings, model, pos, neg, pixels, adapter_images=None):
     if "control" in settings:
         guide = (
             node("Canny", image=pixels, low_threshold=0.4, high_threshold=0.8)
@@ -122,10 +157,10 @@ def apply(node, settings, model, pos, neg, pixels):
             model=model,
             ipadapter=node("IPAdapterModelLoader", ipadapter_file=settings["adapter"]),
             clip_vision=node("CLIPVisionLoader", clip_name=settings["vision"]),
-            image=pixels,
+            image=adapter_images if adapter_images is not None else pixels,
             weight=settings["influence"],
             weight_type="linear",
-            combine_embeds="concat",
+            combine_embeds=settings.get("combine", "average") if adapter_images is not None else "concat",
             start_at=0.0,
             end_at=1.0,
             embeds_scaling="V only",

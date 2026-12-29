@@ -4,11 +4,12 @@ The application source is MIT licensed. Third-party terms apply independently.
 - React, React DOM and Scheduler, Tailwind CSS and Lucide React are included in the compiled UI. See licenses/.
 - The portable distribution includes unmodified Python 3.13.15 embeddable x64 files from https://www.python.org/ftp/python/3.13.15/python-3.13.15-embed-amd64.zip with python/LICENSE.txt.
 - ComfyUI runs in a separate process. Its official Windows archive and 7zr are retrieved only on request. See https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.50.0 and https://www.7-zip.org/license.txt.
-- No model weights are included. Review the following original terms before downloading, redistributing, or commercial deployment. Model URLs and SHA-256 values are pinned in engine/models.json.
+- No model weights are included. Review the following original terms before downloading, redistributing, or commercial deployment. Model URLs and SHA-256 values are pinned in engine/models.json and engine/krea.json.
   - https://github.com/xinntao/Real-ESRGAN
   - https://huggingface.co/Comfy-Org/SeedVR2
   - https://huggingface.co/OnomaAIResearch/Illustrious-xl-early-release-v0/blob/main/TERM_OF_USE
   - https://huggingface.co/Comfy-Org/Krea-2
+  - https://huggingface.co/ostris/krea2_turbo_style_reference (optional style LoRA)
 - Workflow references from https://github.com/Comfy-Org/workflow_templates and https://github.com/Comfy-Org/ComfyUI. No upstream workflow templates bundled.
 - The summer fireworks illustration was supplied for this demo. The output was computed locally using RealESRGAN_x4plus_anime_6B and Lanczos resampling. The demo artwork, its derivatives and the corresponding images in the documentation are excluded from the MIT code license. No separate rights to the artwork are granted here.
 

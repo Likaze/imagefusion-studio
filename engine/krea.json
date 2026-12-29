@@ -1,0 +1,80 @@
+{
+  "kreaInt8": {
+    "title": "Krea 2 Turbo · INT8 ConvRot",
+    "precision": "INT8 ConvRot",
+    "source": "https://huggingface.co/Comfy-Org/Krea-2",
+    "files": [
+      {
+        "file": "diffusion_models/krea2_turbo_int8_convrot.safetensors",
+        "size": 13492686496,
+        "sha256": "8e4eeda70dd5037ab1ba2bef6b417f9f901e26093117cf397f741fc1fdaaf3f1",
+        "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/diffusion_models/krea2_turbo_int8_convrot.safetensors"
+      }
+    ]
+  },
+  "kreaFP8": {
+    "title": "Krea 2 Turbo · FP8 Scaled",
+    "precision": "FP8 Scaled",
+    "source": "https://huggingface.co/Comfy-Org/Krea-2",
+    "files": [
+      {
+        "file": "diffusion_models/krea2_turbo_fp8_scaled.safetensors",
+        "size": 13141730784,
+        "sha256": "eb4dd8c612cfd10f64f25b057e6e6bbcb5737c94a7372177e456dbf7579502f1",
+        "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/diffusion_models/krea2_turbo_fp8_scaled.safetensors"
+      }
+    ]
+  },
+  "kreaBF16": {
+    "title": "Krea 2 Turbo · BF16",
+    "precision": "BF16",
+    "source": "https://huggingface.co/Comfy-Org/Krea-2",
+    "files": [
+      {
+        "file": "diffusion_models/krea2_turbo_bf16.safetensors",
+        "size": 26283332608,
+        "sha256": "78bbf8f4165eda19cea3cb06c78089221932a39e2eed8af9da741f942c47ffb3",
+        "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/diffusion_models/krea2_turbo_bf16.safetensors"
+      }
+    ]
+  },
+  "kreaFP8Plain": {
+    "title": "Krea 2 Turbo · FP8",
+    "precision": "FP8",
+    "source": "https://huggingface.co/Comfy-Org/Krea-2",
+    "files": [
+      {
+        "file": "diffusion_models/krea2_turbo_fp8.safetensors",
+        "size": 12900096996,
+        "sha256": "2d3523507c59df965e5d4ec9a1b9b4591297a50c058915c36fb29d124d30f64e",
+        "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/diffusion_models/krea2_turbo_fp8.safetensors"
+      }
+    ]
+  },
+  "kreaMX": {
+    "title": "Krea 2 Turbo · MXFP8",
+    "precision": "MXFP8",
+    "source": "https://huggingface.co/Comfy-Org/Krea-2",
+    "files": [
+      {
+        "file": "diffusion_models/krea2_turbo_mxfp8.safetensors",
+        "size": 13532318080,
+        "sha256": "4c09131a442c3a01e95f934b43c76c1e691b9f683694a7b68d6fc707d5ecfce3",
+        "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/diffusion_models/krea2_turbo_mxfp8.safetensors"
+      }
+    ]
+  },
+  "kreaStyle": {
+    "title": "Krea 2 · Style Reference",
+    "precision": "Ostris LoRA",
+    "source": "https://huggingface.co/ostris/krea2_turbo_style_reference",
+    "files": [
+      {
+        "file": "loras/krea2_style_reference.safetensors",
+        "size": 457111760,
+        "sha256": "f50df5a9e62e4be8aa926a63dd5bb1a64770c4004f763c1208007ae13daa82b8",
+        "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/loras/krea2_style_reference.safetensors"
+      }
+    ]
+  }
+}

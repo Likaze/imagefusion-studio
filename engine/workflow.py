@@ -3,11 +3,28 @@
 import io
 import json
 import uuid
+import guidance
 import zipfile
 
 from graph import PACKS, SCALES, graph
 from run import validate_png
-from image_limits import input_size
+from image_limits import MAX_STYLE_REFS, input_size
+
+
+def image_names(data, prefix):
+    count = data.get("styleCount", 1)
+    if type(count) is not int or not 1 <= count <= MAX_STYLE_REFS:
+        raise ValueError("参考图最多六张")
+    names = [prefix + ".png"]
+    if count > 1:
+        guide = data.get("guide")
+        if (data.get("masked") or not data.get("inputSize")
+                or not guidance.supports_group(data["key"], guide)):
+            raise ValueError("多图需要画风参考或 IP-Adapter，不能同时使用选区")
+        names.extend(f"{prefix}-ref{i}.png" for i in range(2, count + 1))
+    elif data.get("masked"):
+        names.append(prefix + "-mask.png")
+    return names
 
 
 def plan_graph(data, *, exporting=False, prefix="Mica-reference"):
@@ -39,8 +56,11 @@ def plan_graph(data, *, exporting=False, prefix="Mica-reference"):
         spec["inputSize"] = input_size(size)
         spec["alpha"] = data.get("alpha") is True
         source = prefix + ".png"
+    names = image_names(data, prefix)
+    if len(names) > 1 and not data.get("masked"):
+        spec["_refs"] = names[1:]
     if data.get("masked"):
-        if not source or size != spec.get("shape") or key != "anime":
+        if not source or size != spec.get("shape") or key not in ("anime", "krea"):
             raise ValueError("请检查选区和参考图尺寸")
         spec["_mask"] = prefix + "-mask.png"
     prompt = data.get("prompt", "").strip()
@@ -55,16 +75,22 @@ def plan_graph(data, *, exporting=False, prefix="Mica-reference"):
             if node["class_type"] == "CLIPTextEncode":
                 node["inputs"]["text"] = ""
                 break
+            if node["class_type"] == "TextEncodeQwenImageEditPlus":
+                node["inputs"]["prompt"] = ""
+                break
     return nodes
 
 
 def package(data, images):
     """Include only selected, normalized PNGs. Never package checkpoints or paths."""
-    if len(images) != (2 if data.get("masked") else 1):
-        raise ValueError("缺少需要导出的参考图或选区")
-    if any(validate_png(img) != data.get("inputSize") for img in images):
-        raise ValueError("图片已经改变，请重新打开工作流")
     prefix = "Mica-" + uuid.uuid4().hex[:10]
+    names = image_names(data, prefix)
+    if len(images) != len(names):
+        raise ValueError("缺少需要导出的参考图或选区")
+    for i, img in enumerate(images):
+        size = validate_png(img)
+        if (i == 0 or data.get("masked")) and size != data.get("inputSize"):
+            raise ValueError("图片已经改变，请重新打开工作流")
     graph_data = plan_graph(
         {**data, "alpha": images[0][25] in (4, 6)}, exporting=True, prefix=prefix
     )
@@ -75,7 +101,7 @@ def package(data, images):
                 json.dumps(graph_data, ensure_ascii=False, indent=2).encode(),
             )
             for i, content in enumerate(images):
-                z.writestr("input/" + prefix + ("-mask.png" if i else ".png"), content)
+                z.writestr("input/" + names[i], content)
             z.writestr(
                 "README.txt",
                 (

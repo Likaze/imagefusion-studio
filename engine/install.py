@@ -12,10 +12,10 @@ import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from graph import PACKS
+from graph import PACKS, KREA_PACKS
 
 TAGGER = json.loads(Path(__file__).with_name("tagger.json").read_text(encoding="utf-8"))
-ALL_PACKS = {**PACKS, "tagger": TAGGER}
+ALL_PACKS = {**PACKS, **KREA_PACKS, "tagger": TAGGER}
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE = ROOT / "data"
@@ -128,7 +128,7 @@ def _piece(item, tmp, pos, tick):
     label = Path(item["file"]).name
     expected = item["size"]
     tick("连接下载源 · " + label, pos, expected)
-    headers = {"User-Agent": "ImageFusionStudio/2.0.2", "Accept-Encoding": "identity"}
+    headers = {"User-Agent": "ImageFusionStudio/2.0.5", "Accept-Encoding": "identity"}
     if expected > CHUNK:
         headers["Range"] = f"bytes={pos}-{min(pos + CHUNK, expected) - 1}"
     elif pos:

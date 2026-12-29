@@ -43,7 +43,7 @@ def check(base):
         for name in ["anime", "local:example.safetensors", "krea"]:
             picker.select_option(name)
             count = int(name != "krea")
-            expect(page.get_by_text("导入参考图", exact=True)).to_have_count(count)
+            expect(page.get_by_text("导入参考图", exact=True)).to_be_visible()
             expect(page.get_by_text("负面提示词", exact=True)).to_have_count(count)
             expect(page.get_by_label("图片尺寸", exact=True).locator('option[value="512×512"]')).to_have_count(count)
         click("增强")

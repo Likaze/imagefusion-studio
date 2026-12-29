@@ -100,8 +100,9 @@ class LockedModels(unittest.TestCase):
         self.assertEqual(
             d["CheckpointLoaderSimple"]["ckpt_name"], "Illustrious-XL-v0.1.safetensors"
         )
+        self.assertEqual(types(graph("anime", config(shape=[4096, 4096])))["EmptyLatentImage"]["width"], 4096)
         with self.assertRaises(ValueError):
-            graph("anime", config(shape=[4096, 4096]))
+            graph("anime", config(shape=[4097, 4096]))
 
     def test_image(self):
         self.assertEqual(validate_png((app.UI / "before.png").read_bytes()), [768, 517])

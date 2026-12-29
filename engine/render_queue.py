@@ -1,6 +1,8 @@
 """Bounded session queue. Callers serialize mutations with the app lock."""
 
 import secrets
+import guidance
+from image_limits import MAX_STYLE_REFS
 
 
 class Ticket:
@@ -13,9 +15,13 @@ class Ticket:
             not isinstance(ids, list)
             or len(ids) > 12
             or mask is not None
-            and (len(ids) != 1 or data["key"] != "anime")
+            and (len(ids) != 1 or data["key"] not in ("anime", "krea"))
         ):
             raise ValueError("选区或批量输入无效")
+        if data.get("key") in ("krea", "anime") and len(ids) > 1:
+            guide = data.get("guide")
+            if len(ids) > MAX_STYLE_REFS or not guidance.supports_group(data["key"], guide):
+                raise ValueError("多图需要画风参考或 IP-Adapter，最多六张")
         ids = ids + ([mask] if mask is not None else [])
         if any(not isinstance(k, str) or k not in staged for k in ids) or len(
             set(ids)
@@ -24,11 +30,14 @@ class Ticket:
         self.inputs = {k: staged.pop(k)[0] for k in ids}
         self.result = {}
 
+    def amount(self):
+        return 1 if self.data["key"] in ("krea", "anime") else max(1, len(self.data.get("staged", [])))
+
     def detail(self):
         info = dict(
             id=self.id,
             key=self.data["key"],
-            amount=max(1, len(self.data.get("staged", []))),
+            amount=self.amount(),
         )
         return info | self.result
 
@@ -67,9 +76,7 @@ class Queue:
             ticket.release()
             return
         completed = len(job.get("files", []))
-        retry = job["state"] == "error" and completed < max(
-            1, len(ticket.data.get("staged", []))
-        )
+        retry = job["state"] == "error" and completed < ticket.amount()
         if retry and completed:
             ids = ticket.data["staged"]
             for key in ids[:completed]:

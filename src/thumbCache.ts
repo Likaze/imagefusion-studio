@@ -14,6 +14,11 @@ export class PreviewCache {
     }
     return hit;
   }
+  remove(key: string) {
+    const value = this.entries.get(key);
+    if (value) this.bytes -= value.size;
+    this.entries.delete(key);
+  }
   put(key: string, value: Blob) {
     if (value.size > this.budget || this.limit < 1) return;
     const old = this.entries.get(key);

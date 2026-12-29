@@ -16,8 +16,8 @@ import uuid
 from pathlib import Path
 from urllib import error, request
 
-from graph import PACKS, SCALES, graph
-from image_limits import input_size
+from graph import PACKS, SCALES, STYLE_LORA, graph, weights_for
+from image_limits import MAX_STYLE_REFS, input_size
 from install import (
     BASE,
     COMFY,
@@ -89,6 +89,7 @@ def loras():
         str(p.relative_to(MODELS / "loras"))
         for p in (MODELS / "loras").rglob("*.safetensors")
         if p.is_file()
+        and p.name.lower() != STYLE_LORA
         and not p.is_symlink()
         and p.resolve().is_relative_to((MODELS / "loras").resolve())
     )
@@ -240,9 +241,16 @@ def process(key, job, inputs, tick, record):
         raise ValueError("请先安装本地引擎")
     if key == "krea" and job.get("experimental") is not True:
         raise ValueError("Krea 默认关闭")
-    if not 1 <= len(inputs) <= 12 or len(inputs) > 1 and key not in SCALES:
-        raise ValueError("仅增强模式支持批量，最多 12 张")
+    if not 1 <= len(inputs) <= 12:
+        raise ValueError("每批最多 12 张")
     guide = guidance.validate(job.get("guide"), key, inputs[0], job.get("refine"))
+    if len(inputs) > 1 and key not in SCALES:
+        if not guidance.supports_group(key, guide) or len(inputs) > MAX_STYLE_REFS or not all(inputs):
+            raise ValueError("多图需要画风参考或 IP-Adapter，最多六张")
+        for extra in inputs[1:]:
+            validate_png(extra.read_bytes())
+        job = dict(job, _refs=[extra.name for extra in inputs[1:]], styleCount=len(inputs))
+        inputs = inputs[:1]
     if guide:
         guidance.require(
             guide,
@@ -271,7 +279,7 @@ def process(key, job, inputs, tick, record):
     stats = machine()
     risk(key, stats)
     compact = compact_mode(stats)
-    for spec in [] if "checkpoint" in guide else PACKS[key]["files"]:
+    for spec in weights_for(key, guide):
         if not verify(spec, MODELS / spec["file"], tick):
             raise ValueError("模型缺失或校验失败 · " + spec["file"])
     proc = None
@@ -295,7 +303,7 @@ def process(key, job, inputs, tick, record):
                         if "adapter" in guide
                         else start_worker(report, rescue, compact)
                     )
-                    if guide:
+                    if guide or key == "krea" and f:
                         expected = {
                             n["class_type"]
                             for n in graph(key, cfg, f.name if f else None).values()
@@ -312,7 +320,7 @@ def process(key, job, inputs, tick, record):
                 try:
                     name = execute(proc, number, g, report)
                     cfg["seconds"] = round(time.monotonic() - started, 1)
-                    record(name, cfg)
+                    record(name, {k: v for k, v in cfg.items() if k != "_refs"})
                     break
                 except MemoryLimit:
                     shutdown(proc)

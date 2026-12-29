@@ -3108,3 +3108,34 @@ dialog.retouch[open] {
     display: none;
   }
 }
+.gallery > div { min-width: 0; }
+.gallery .row { gap: 2px; flex-shrink: 0; }
+.gallery .row button { width: 29px; height: 32px; border-radius: 7px; }
+.gallery .row button:hover { background: var(--light); }
+.artPreview .deleteArt { margin-right: auto; }
+button.deleteArt:hover:not(:disabled) { color: #bb312b; background: #fee4e2; }
+dialog.sizeDialog { margin:auto; max-width:min(94vw,400px); color:var(--ink); }
+.sizeDialog::backdrop { background:#07191588; }
+.sizeDialog .maintRow { justify-content:space-between; }
+.sizeDialog .maintRow:last-child { justify-content:flex-end; }
+.sizeDialog .maintRow:last-child button:last-child { color:var(--paper); background:var(--teal); }
+.sizePair { display:grid; grid-template-columns:1fr 42px 1fr; align-items:end; gap:9px; margin:16px 0; }
+.sizePair label { display:block; min-width:0; font-size:13px; }
+.sizePair input { margin-top:6px; }
+.refSettings { border:1px solid var(--edge); background:var(--light); padding:12px; border-radius:12px; margin:10px 0; }
+.refSettings label { margin-top:8px; }
+.refSettings select { background:var(--paper); }
+.refSettings .maintRow {justify-content:space-between;}
+
+.styleCount {display:flex; justify-content:space-between; margin-top:12px; font-size:13px;}
+.stylePhotos {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; margin:8px 0;}
+.stylePhoto, .stylePhotos .morePhotos {aspect-ratio:1; position:relative; border-radius:9px; background:var(--paper); border:1px solid var(--edge); overflow:hidden; min-width:0;}
+.stylePhoto img {width:100%;height:100%;object-fit:contain;position:absolute;inset:0;}
+.stylePhoto button {position:absolute;right:2px;top:2px;background:#162a26dc;color:white;border-radius:50%;width:23px;height:23px;display:grid;place-items:center;padding:0;}
+.stylePhoto button:hover {background:#963638;}
+.stylePhoto button svg {width:14px;height:14px;}
+.stylePhotos .morePhotos {display:grid;place-items:center;border:1px dashed var(--teal);color:var(--teal);}
+.photoHint,.refSettings small {display:block;margin-top:6px;line-height:1.5;color:var(--muted);}
+
+.proMeta {display:grid;gap:4px;border-left:3px solid var(--teal);background:var(--light);margin:10px 0;padding:9px 12px;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.proMeta small,.refSettings small {overflow-wrap:anywhere;}

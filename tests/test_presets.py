@@ -96,7 +96,7 @@ class Recipes(unittest.TestCase):
             dict(style=False),
             dict(draft="x" * 2401),
             dict(key="krea"),
-            dict(shape=[32, 32]),
+            dict(shape=[31, 32]),
             dict(shape=[512, 512], refine=True),
             dict(denoise=3),
             dict(denoise=float("nan")),

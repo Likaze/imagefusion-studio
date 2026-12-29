@@ -1,4 +1,6 @@
 export type Guide = {
+  variant?: import("./Krea").Variant;
+  styleRef?: boolean;
   checkpoint?: string;
   control?: string;
   adapter?: string;
@@ -7,6 +9,7 @@ export type Guide = {
   weight?: number;
   influence?: number;
   guideOnly?: boolean;
+  combine?: "average" | "norm average" | "concat" | "add" | "subtract";
 };
 export type Resources = Record<
   "checkpoint" | "control" | "adapter" | "vision",
@@ -18,6 +21,8 @@ export function Guidance({
   change,
   reference,
   masked,
+  grouped,
+  professional,
   refine,
   allow,
   permit,
@@ -29,6 +34,8 @@ export function Guidance({
   change: (g: Guide) => void;
   reference: boolean;
   masked: boolean;
+  grouped: boolean;
+  professional: boolean;
   refine: boolean;
   allow: boolean;
   permit: (b: boolean) => void;
@@ -154,6 +161,18 @@ export function Guidance({
                 "clip_vision",
                 "选择配套视觉编码器",
               )}
+              {grouped && professional && <>
+                <label>多图融合方式</label>
+                <select aria-label="多图融合方式" value={g.combine ?? "average"}
+                  onChange={e=>change({...g,combine:e.target.value as Guide["combine"]})}>
+                  <option value="average">平均 · 推荐</option>
+                  <option value="norm average">归一化平均</option>
+                  <option value="concat">拼接 · 显存占用较高</option>
+                  <option value="add">相加</option>
+                  <option value="subtract">相减 · 第一张减去其余图的均值</option>
+                </select>
+                <small>各图居中裁为 512×512。ControlNet 和图生图只取第一张，IP-Adapter 使用整组。</small>
+              </>}
               <label>参考强度 {g.influence ?? 0.55}</label>
               <input
                 aria-label="参考强度"

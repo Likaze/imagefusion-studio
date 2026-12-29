@@ -44,6 +44,7 @@ export type FlowDraft = {
   masked: boolean;
   refine: boolean;
   inputSize?: number[];
+  styleCount?: number;
   alpha: boolean;
   images: Blob[];
   batch: boolean;
@@ -59,6 +60,8 @@ type API = (path: string, data: unknown) => Promise<Response>;
 const names: Record<string, string> = {
   dpmpp_2m: "DPM++ 2M",
   euler: "Euler",
+  er_sde: "ER SDE",
+  beta: "Beta",
   euler_ancestral: "Euler a",
   normal: "Normal",
   karras: "Karras",
@@ -218,6 +221,9 @@ const stageOf: Record<string, number> = {
   ConditioningSetAreaPercentage: 1,
   ConditioningCombine: 1,
   CLIPTextEncode: 1,
+  TextEncodeQwenImageEditPlus: 1,
+  FluxKontextMultiReferenceLatentMethod: 1,
+  ModelSamplingFlux: 0,
   ConditioningZeroOut: 1,
   EmptyLatentImage: 2,
   LoadImage: 2,
@@ -336,9 +342,9 @@ function GraphSummary({
       icon: PenLine,
     },
     {
-      name: input,
+      name: data.styleCount ? (data.key==="anime" ? "IP-Adapter" : "画风参考图") : input,
       note:
-        (data.inputSize || data.shape).join(" × ") +
+        (data.styleCount ? data.styleCount + " / 6" : (data.inputSize || data.shape).join(" × ")) +
         (data.masked ? " · 仅重绘选区" : ""),
       icon: ImageIcon,
     },
@@ -461,7 +467,7 @@ export function WorkflowDialog({
   }>();
   const [saving, busy] = useState(false),
     [message, msg] = useState("");
-  const preset = defaults(data.key, data.shape[0], data.refine);
+  const preset = defaults(data.key, data.shape[0]===data.shape[1] ? data.shape[0] : 0, data.refine);
   const p = { ...preset, ...changes };
   const { images, batch, title, ...rest } = data;
   const anime = data.key === "anime",
@@ -539,8 +545,8 @@ export function WorkflowDialog({
   const hint = images.length
     ? (batch ? "仅导出当前图片。" : "") +
       "ZIP 含 API 工作流" +
-      (anime ? "、提示词" : "") +
-      "、输入图" +
+      (anime || krea ? "、提示词" : "") +
+      (data.styleCount ? "、" + data.styleCount + " 张参考图" : "、输入图") +
       (data.masked ? "和选区" : "") +
       "，不含模型。"
     : "导出 ComfyUI API JSON，含提示词，不含模型。";
@@ -567,7 +573,7 @@ export function WorkflowDialog({
                 ? "分块精修"
                 : data.masked
                   ? "局部重绘"
-                  : data.inputSize
+                  : data.styleCount ? (anime ? "IP-Adapter" : "画风参考") : data.inputSize
                     ? "图生图"
                     : "文生图"
               : "画质增强"}
@@ -614,7 +620,7 @@ export function WorkflowDialog({
             <Range
               title={data.refine ? "每块采样步数" : "采样步数"}
               min={4}
-              max={krea || data.refine ? 12 : 40}
+              max={data.refine ? 12 : 40}
               value={p.steps}
               change={(v) => tune("steps", v)}
             />
@@ -661,9 +667,17 @@ export function WorkflowDialog({
             </>
           )}
           {krea && (
-            <p className="flowHint">
-              Turbo 默认 8 步，保持 CFG 1、Euler 与 Simple。仅调整步数和种子。
-            </p>
+            <>
+              <div className="flowTwo">
+                <Select title="采样器" value={p.sampler}
+                  items={["euler","er_sde","euler_ancestral","dpmpp_2m"]}
+                  change={v=>tune("sampler",v)} />
+                <Select title="调度器" value={p.scheduler}
+                  items={["simple","normal","karras","beta"]}
+                  change={v=>tune("scheduler",v)} />
+              </div>
+              <p className="flowHint">Turbo 默认 8 步、Euler、Simple，CFG 1。</p>
+            </>
           )}
           {fast &&
             (data.scale === 4 ? (

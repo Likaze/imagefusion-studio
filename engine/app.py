@@ -16,7 +16,7 @@ import time
 import traceback
 import uuid
 import desktop
-from image_limits import PNG_BYTES
+from image_limits import MAX_STYLE_REFS, PNG_BYTES
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -89,7 +89,7 @@ def export_workflow(data):
     ids = data.get("staged")
     if (
         not isinstance(ids, list)
-        or len(ids) not in (1, 2)
+        or not 1 <= len(ids) <= MAX_STYLE_REFS
         or any(not isinstance(i, str) for i in ids)
     ):
         raise ValueError("请重新选择导出图片")
@@ -102,6 +102,41 @@ def export_workflow(data):
     finally:
         for p in paths:
             p.unlink(missing_ok=True)
+
+
+def remove_art(name, version):
+    if not isinstance(name, str) or not re.fullmatch(ARTNAME, name):
+        raise ValueError("作品名称无效")
+    source = BASE / "output" / name
+    trash = BASE / "trash"
+    with lock:
+        if job["state"] == "busy" and name in job.get("files", []):
+            raise ValueError("请等本批任务结束后再删除")
+        if not guidance.plain(source, BASE) or not guidance.plain(trash, BASE):
+            raise ValueError("不能删除链接中的作品")
+        if not source.is_file():
+            raise ValueError("作品已不存在")
+        moved = None
+        try:
+            with db() as c:
+                c.execute("BEGIN IMMEDIATE")
+                stat = source.stat()
+                if version != f"{stat.st_mtime_ns}-{stat.st_size}":
+                    raise ValueError("作品已变化，请刷新后重试")
+                if not c.execute("DELETE FROM art WHERE file=?", (name,)).rowcount:
+                    raise ValueError("作品已不存在")
+                if not name.startswith("Mica_mix_"):
+                    # Avoid reusing deleted output IDs still held by older projects.
+                    c.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                              ("removed/" + name, "1"))
+                trash.mkdir(exist_ok=True)
+                dest = trash / (uuid.uuid4().hex + "-" + name)
+                source.rename(dest)
+                moved = dest
+        except Exception:
+            if moved and not source.exists():
+                moved.rename(source)
+            raise
 
 
 def star(name):
@@ -123,10 +158,10 @@ def batch(data, ticket=None):
     if mask_id is not None and (
         not isinstance(mask_id, str)
         or len(ids) != 1
-        or data["key"] != "anime"
+        or data["key"] not in ("anime", "krea")
         or data.get("image")
     ):
-        raise ValueError("局部重绘需要一张光辉参考图和一个选区")
+        raise ValueError("局部重绘需要一张参考图和一个选区")
     if data.get("image") and not ids:
         raw = base64.b64decode(data.pop("image"), validate=True)
         validate_png(raw)
@@ -184,6 +219,17 @@ def batch(data, ticket=None):
             info["masked"] = True
         info["created"] = int(time.time())
         with db() as c:
+            if c.execute("SELECT 1 FROM settings WHERE key=?", ("removed/" + name,)).fetchone():
+                old = BASE / "output" / name
+                number = int(name.split("_")[1])
+                while True:
+                    number += 1
+                    name = f"Mica_{number:05d}_.png"
+                    if not (old.parent / name).exists() and not c.execute(
+                        "SELECT 1 FROM settings WHERE key=?", ("removed/" + name,)
+                    ).fetchone():
+                        break
+                old.rename(old.parent / name)
             c.execute(
                 "INSERT OR REPLACE INTO art VALUES (?,?)", (name, json.dumps(info))
             )
@@ -409,13 +455,13 @@ def begin(data):
             or data["key"] not in PACKS
             and not (
                 data["action"] in ("install", "check", "maintenance")
-                and data["key"] in ("runtime", "tagger")
+                and (data["key"] == "runtime" or data["key"] in ALL_PACKS)
             )
         ):
             raise ValueError("不在允许清单内")
         if (
             data["action"] != "maintenance"
-            and data["key"] == "krea"
+            and data["key"].startswith("krea")
             and data.get("experimental") is not True
         ):
             raise ValueError("Krea 默认未开启")
@@ -481,7 +527,7 @@ def status():
         dark=(BASE / "theme.dark").exists(),
         pro=(BASE / "mode.pro").is_file(),
         runtime=runtime_ready(),
-        loras=files,
+        loras=[x for x in files if Path(x).name.lower() != 'krea2_style_reference.safetensors'],
         loraSizes=sizes(MODELS / "loras", files),
         hints=hints(MODELS / "loras", files),
         gallery=gallery(),
@@ -692,6 +738,9 @@ class Handler(BaseHTTPRequestHandler):
                     theme.touch()
                 else:
                     theme.unlink(missing_ok=True)
+                return self.send({})
+            if path == "remove-art":
+                remove_art(data.get("file"), data.get("version"))
                 return self.send({})
             if path == "star":
                 return self.send({"star": star(data["file"])})

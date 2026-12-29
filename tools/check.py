@@ -28,7 +28,7 @@ def webview_version():
 def main():
     problems = []
     manifest = ROOT / "checksums.txt"
-    print("ImageFusion Studio 2.0.2 · 本机自检")
+    print("ImageFusion Studio 2.0.5 · 本机自检")
     if manifest.is_file():
         entries = manifest.read_text(encoding="utf-8").splitlines()
         for line in entries:

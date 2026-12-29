@@ -2,6 +2,7 @@
 import math
 
 # ComfyUI v0.50.0 nodes.py ImageScale.INPUT_TYPES. Native ESRGAN skips ImageScale.
+MAX_STYLE_REFS = 6
 MAX_EDGE = 16384
 PLANE_PIXELS = (128 * 1024**2) // 4
 PNG_BYTES = 136 * 1024**2  # allow row filters and compressed stream overhead

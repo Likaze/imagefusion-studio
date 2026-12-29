@@ -1,4 +1,5 @@
 import { fitsPlane, inputHint, pngBytes, scalePlan } from "./imageSize";
+import { CustomSize, SizeHint, kreaSizes, kreaModels, referenceSize, type Variant } from "./Krea";
 import { PreviewCache } from "./thumbCache";
 import { language, tr, type Language } from "./locale";
 import { Regions, type Area } from "./Regions";
@@ -62,9 +63,10 @@ import {
   SlidersHorizontal,
   ChevronDown,
   Star,
+  Trash2,
   Copy,
 } from "lucide-react";
-type Key = "tagger" | "fast" | "detail" | "anime" | "krea";
+type Key = "tagger" | "fast" | "detail" | "anime" | Variant | "kreaStyle";
 type Page = "enhance" | "create" | "models" | "gallery";
 type Dialog =
   | Key
@@ -105,6 +107,7 @@ type Entry = {
   star?: boolean;
   layers?: Layer[];
   inputSize?: number[];
+  styleCount?: number;
   file: string;
   key: Key | "mix";
   seed: number;
@@ -245,7 +248,9 @@ const desc = {
   fast: "动漫线条与色块，优先保留原画",
   detail: "补全细节，可能改变五官或纹理",
   anime: "二次元绘画，支持参考图和 LoRA",
-  krea: "仅文生图，8 GB 显存下尚未验证",
+  krea: "文生图 · 图生图 · 重绘", kreaStyle: "画风参考专用 LoRA",
+  kreaInt8: "画风参考示例使用此精度",
+  kreaMX: "可选精度", kreaFP8: "可选精度", kreaFP8Plain: "可选精度", kreaBF16: "可选精度",
 };
 async function api(path: string, body?: unknown) {
   const res = await fetch("/" + path, {
@@ -643,14 +648,16 @@ function sameSize(entry: Entry, w: number, h: number) {
   return shape?.[0] === w && shape?.[1] === h;
 }
 function profile(key: Engine, shape: number[]) {
-  return key === "anime" && shape[0] === 512 ? "draft" : key;
+  return key === "anime" && shape[0] === 512 && shape[1] === 512 ? "draft" : key;
 }
 function GalleryView({
+  remove,
   entry,
   close,
   edit,
   disabled,
 }: {
+  remove: () => Promise<void>;
   entry: Entry;
   close: () => void;
   edit: () => Promise<void>;
@@ -706,6 +713,10 @@ function GalleryView({
       )}
       {entry.draft && <p data-raw="true">{entry.draft}</p>}
       <div className="maintRow">
+        <button className="bordered deleteArt" disabled={opening} onClick={async () => {
+          start(true);
+          try { await remove(); } finally { start(false); }
+        }}><Trash2 />删除作品</button>
         <button className="bordered" disabled={opening} onClick={close}>
           返回作品
         </button>
@@ -748,6 +759,7 @@ function App() {
     denoise: number;
     tileNoise: number;
     image: Pic | null;
+    extras: Pic[];
     mask: MaskDraft | null;
     art: Pic | null;
     after: string;
@@ -776,6 +788,7 @@ function App() {
     [model, setModel] = useState<"anime" | "krea">("krea"),
     [prompt, text] = useState(""),
     [shape, resize] = useState([768, 768]);
+  const [sizeOpen, showSize] = useState(false);
   const [edit, retouch] = useState<Pic | null>(null);
   const [mask, setMask] = useState<MaskDraft | null>(null);
   const [draftNoise, setDraftNoise] = useState<number | null>(null);
@@ -784,9 +797,12 @@ function App() {
   const [areas, setAreas] = useState<Area[]>([]);
   const [guide, changeGuide] = useState<Guide>({}),
     [allowAdapter, permit] = useState(false);
-  function setRef(p: Pic | null) {
+  const [extraPhotos, setExtraPhotos] = useState<Pic[]>([]);
+  const addPhotos = useRef<HTMLInputElement>(null);
+  function setRef(p: Pic | null, extras: Pic[] = []) {
+    setExtraPhotos(extras);
     permit(false);
-    if (!p) changeGuide((g) => ({ checkpoint: g.checkpoint }));
+    if (!p) changeGuide((g) => model === "krea" ? {variant: g.variant} : { checkpoint: g.checkpoint });
     setTileMode(false);
     setDraftNoise(null);
     setReference(p);
@@ -847,6 +863,11 @@ function App() {
   function asReference(p: Pic) {
     setRef(p);
     setArt(null);
+    if (model === "krea") {
+      if (!guide.styleRef && !imageRef && shape.join() === "768,768") resize(referenceSize(p.w,p.h));
+      return;
+    }
+    if (imageRef || shape.join() !== "768,768") return;
     resize(
       p.w / p.h > 1.18
         ? [1024, 768]
@@ -856,9 +877,6 @@ function App() {
     );
   }
   function fromEnhance() {
-    if (model === "krea") {
-      switchModel("anime");
-    }
     asReference(input);
     go("create");
     show(null);
@@ -926,6 +944,34 @@ function App() {
         err(e);
       }
   }
+  const removing = useRef(false);
+  async function removeArt(h: Entry) {
+    if (removing.current || !window.confirm(
+      tr("删除这张作品？") + "\n" + h.file + "\n" +
+      tr("图片将移到 data/trash，工程中将无法打开这张成图。已导出的副本不受影响。")
+    )) return;
+    removing.current = true;
+    try {
+      await call("remove-art", { file: h.file, version: h.previewVersion });
+      updateId.current++;
+      previewCache.remove(h.file + "@" + h.previewVersion);
+      view(null);
+      sync(old => old && { ...old, gallery: old.gallery.filter(x => x.file !== h.file) });
+      results(old => old.map(name => name === h.file ? "" : name));
+      if (result?.local === h.file) setResult(null);
+      if (art?.local === h.file) setArt(null);
+      for (const d of sessions.current.values()) {
+        if (d.art?.local === h.file) { d.art = null; d.slot.art = null; }
+      }
+      remember(null);
+      msg(tr("已移到 data/trash"));
+      await refreshActivity();
+    } catch (e) {
+      window.alert(e instanceof Error ? tr(e.message) : tr("删除失败"));
+    } finally {
+      removing.current = false;
+    }
+  }
   async function favorite(h: Entry) {
     try {
       const b = await call("star", { file: h.file });
@@ -976,14 +1022,21 @@ function App() {
   const canTile =
     model === "anime" &&
     !mask &&
-    imageRef?.w === 512 &&
+    !extraPhotos.length && imageRef?.w === 512 &&
     imageRef.h === 512 &&
     shape[0] === shape[1] &&
     (shape[0] === 768 || shape[0] === 1024);
   const refine = create && canTile && tileMode;
+  const variant = guide.variant ?? "krea";
+  const styleRef = model === "krea" && !!imageRef && !!guide.styleRef && !mask;
+  const ipRef = model === "anime" && !!imageRef && !!guide.adapter && !!guide.vision && !mask && !refine;
+  const groupRef = styleRef || (ipRef && extraPhotos.length > 0);
+  const adapter = guide.adapter ?? (st?.resources?.adapter.length === 1 ? st.resources.adapter[0] : undefined);
+  const vision = guide.vision ?? (st?.resources?.vision.length === 1 ? st.resources.vision[0] : undefined);
   const activeGuide: Guide | undefined =
     model !== "anime"
-      ? undefined
+      ? styleRef ? {variant, styleRef:true, weight:guide.weight ?? 1} :
+        variant !== "krea" ? {variant} : undefined
       : imageRef && !(canTile && tileMode) && (guide.control || guide.adapter)
         ? { ...guide, guideOnly: !!guide.guideOnly && !mask }
         : guide.checkpoint
@@ -1007,6 +1060,7 @@ function App() {
           tunes[canTile && tileMode ? "tiles" : profile(model, shape)] || {},
       },
       photo: imageRef,
+      extraPhotos: styleRef || ipRef ? extraPhotos : [],
       mask,
       art,
     };
@@ -1019,6 +1073,7 @@ function App() {
       layers,
       tunes,
       imageRef,
+      extraPhotos,
       mask,
       art,
       denoise,
@@ -1039,14 +1094,14 @@ function App() {
 
     const isKrea = next === "krea";
     setModel(isKrea ? "krea" : "anime");
-    setRef(d?.imageRef || null);
+    setRef(d?.imageRef || null, d?.extraPhotos);
     setMask(d?.mask || null);
     setArt(d?.art || null);
     changeGuide(
       d?.guide ||
         (next.startsWith("local:") ? { checkpoint: next.slice(6) } : {}),
     );
-    resize(d?.shape || (isKrea && shape[0] === 512 ? [768, 768] : shape));
+    resize(d?.shape || shape);
     setAreas(d?.areas || []);
     seedSet(d?.seed);
     setTunes((prev) => ({
@@ -1094,6 +1149,7 @@ function App() {
   function fingerprint(r: Recipe) {
     return JSON.stringify([
       r.key,
+      r.guide,
       r.areas || [],
       r.draft,
       r.style,
@@ -1140,7 +1196,10 @@ function App() {
       !window.confirm(tr("套用配方会替换目标模型的参考图和选区，继续吗？"))
     )
       return;
+    if (!r.guide?.styleRef && !r.guide?.adapter && extraPhotos.length && r.key === model &&
+        !window.confirm(tr("图生图只保留第一张，继续吗？"))) return;
     remember({
+      extras: extraPhotos,
       recipe: currentRecipe(),
       tunes,
       draftNoise,
@@ -1151,6 +1210,7 @@ function App() {
       art,
       after: fingerprint(r),
     });
+    if ((!r.guide?.styleRef && !r.guide?.adapter) || r.key !== model) setExtraPhotos([]);
     setRecipe(r);
     (r.refine ? setTileNoise : noise)(r.denoise);
     const target = r.refine ? "tiles" : profile(r.key, r.shape);
@@ -1170,6 +1230,7 @@ function App() {
   function undoRecipe() {
     if (!previousRecipe || !canUndoRecipe) return;
     setRecipe(previousRecipe.recipe);
+    setExtraPhotos(previousRecipe.extras);
     setDraftNoise(previousRecipe.draftNoise);
     setTunes(previousRecipe.tunes);
     noise(previousRecipe.denoise);
@@ -1199,13 +1260,15 @@ function App() {
         const code = new Uint8Array(await img.slice(25, 26).arrayBuffer())[0];
         alpha = code === 4 || code === 6;
         images.push(img);
+        if (create && groupRef)
+          for (const pic of extraPhotos) images.push(await asPNG(pic, true));
         if (masked && mask) images.push(mask.blob);
       }
       setFlow({
         areas: create && model === "anime" && !refine ? areas : undefined,
         guide: selectedGuide,
         key,
-        title: selectedGuide?.checkpoint || st.packs[key].title,
+        title: selectedGuide?.checkpoint || st.packs[packKey].title,
         compact: st.compact,
         shape,
         scale: factor,
@@ -1217,6 +1280,7 @@ function App() {
         seed: runSeed,
         tuning,
         masked,
+        styleCount: create && groupRef ? extraPhotos.length + 1 : undefined,
         inputSize: source ? (masked ? shape : [source.w, source.h]) : undefined,
         alpha,
         images,
@@ -1228,8 +1292,10 @@ function App() {
       prepare(false);
     }
   }
+  const packKey = key === "krea" ? variant : key;
+  const requiredPack = key === "krea" && styleRef && st?.packs[variant].ready ? "kreaStyle" : packKey;
   const hw = st?.hardware,
-    ready = st?.runtime && (!!selectedGuide?.checkpoint || st.packs[key].ready);
+    ready = st?.runtime && (!!selectedGuide?.checkpoint || st.packs[requiredPack].ready);
   const optional =
     dialog === "runtime" &&
     st &&
@@ -1445,7 +1511,7 @@ function App() {
       );
       return show("runtime");
     }
-    if (!selectedGuide?.checkpoint && !st.packs[key].ready) return setup(key);
+    if (!selectedGuide?.checkpoint && !st.packs[requiredPack].ready) return setup(requiredPack);
     if (
       selectedGuide?.adapter &&
       (!selectedGuide.vision || !allowAdapter || !st.resources.plugin)
@@ -1468,6 +1534,8 @@ function App() {
         for (const p of pics) ids.push(await stage(p));
       } else if (imageRef) {
         ids.push(await stage(imageRef, true, mask ? shape : undefined));
+        if (groupRef)
+          for (const pic of extraPhotos) ids.push(await stage(pic, true));
         if (mask) maskId = await stageBlob(mask.blob);
       }
       sent = !!(await start({
@@ -1504,15 +1572,17 @@ function App() {
       prepare(false);
     }
   }
-  async function load(files?: FileList | null) {
+  async function load(files?: FileList | null, append = false) {
     if (!files?.length || editLocked) return;
     const all = Array.from(files);
-    if (all.length > (create ? 1 : 12))
+    const multi = create && (model === "krea" || !!(adapter && vision));
+    if (create && !multi && all.length > 1)
+      return msg("请先导入一张图，在高级选项的参考控制里选择 IP-Adapter 和 CLIP Vision。");
+    const keep = multi && append && imageRef ? [imageRef, ...extraPhotos] : [];
+    if (multi && all.length + keep.length > 6)
+      return msg("最多 6 张参考图，请先移除多余图片");
+    if (all.length > (create ? (multi ? 6 : 1) : 12))
       return msg(create ? "参考图一次只选一张" : "每批最多 12 张");
-    if (create && model === "krea")
-      return msg(
-        "参考图请先切换到光辉 XL 或本地 SDXL。只想提词可点「从图提词」。",
-      );
     const list: Pic[] = [],
       urls: string[] = [];
     try {
@@ -1533,7 +1603,14 @@ function App() {
           urls.forEach((u) => URL.revokeObjectURL(u));
           return;
         }
-        asReference(list[0]);
+        const chosen = [...keep, ...list];
+        if (multi && chosen.length > 1) {
+          setRef(chosen[0], chosen.slice(1));
+          if (model === "krea") changeGuide({variant, styleRef:true, weight:guide.weight ?? 1});
+          else changeGuide({...guide,adapter,vision,guideOnly:ipRef ? (guide.guideOnly ?? false) : true,
+                            combine:guide.combine ?? "average"});
+          setArt(null);
+        } else asReference(list[0]);
       } else {
         resetResults();
         batch(list.length > 1 ? list : []);
@@ -1559,7 +1636,7 @@ function App() {
         e.clipboardData?.files.length
       ) {
         e.preventDefault();
-        load(e.clipboardData.files);
+        load(e.clipboardData.files, styleRef || ipRef);
       }
     };
     const shortcuts = (e: KeyboardEvent) => {
@@ -1608,16 +1685,19 @@ function App() {
       result?.src,
       art?.src,
       imageRef?.src,
+      ...extraPhotos.map(x => x.src),
+      ...(previousRecipe?.extras || []).map(x => x.src),
       ...series.map((x) => x.src),
       ...Array.from(sessions.current.values()).flatMap((d) => [
         d.imageRef?.src,
+        ...d.extraPhotos.map(x => x.src),
         d.art?.src,
       ]),
     ].filter((x): x is string => !!x && x.startsWith("blob:"));
     for (const src of previous.current)
       if (!used.includes(src)) URL.revokeObjectURL(src);
     previous.current = used;
-  }, [input, result, art, imageRef, series, modelName]);
+  }, [input, result, art, imageRef, extraPhotos, previousRecipe, series, modelName]);
   function pick() {
     if (!editLocked) file.current?.click();
   }
@@ -1691,6 +1771,8 @@ function App() {
           if (!original) msg("请重新导入 512×512 试画并勾选分块精修");
         } else if (h.masked && original)
           msg("已恢复参考图。重绘前请重新涂选区。");
+        else if (h.styleCount && h.styleCount > 1)
+          msg("已恢复参数，请重新导入整组参考图。保存工程可保留全部参考图。");
         else if (h.inputSize && !original)
           msg(
             h.masked
@@ -1709,7 +1791,7 @@ function App() {
         seedSet(h.seed);
         setRef(original);
         changeGuide(
-          original ? h.guide || {} : { checkpoint: h.guide?.checkpoint },
+          original ? h.guide || {} : h.key === "krea" ? {variant: h.guide?.variant} : { checkpoint: h.guide?.checkpoint },
         );
 
         sessions.current.clear();
@@ -1762,7 +1844,7 @@ function App() {
   const upload = (
     <input
       type="file"
-      multiple={!create}
+      multiple={!create || model === "krea" || !!(adapter && vision)}
       hidden
       ref={file}
       accept="image/png,image/jpeg,image/webp"
@@ -1775,6 +1857,39 @@ function App() {
   const name = hw?.gpu
     .replace("NVIDIA GeForce ", "")
     .replace(" Laptop GPU", "");
+  const referenceStrip = imageRef && (
+    <>
+    <div className="styleCount">
+      <strong>{styleRef ? "画风参考图" : "IP-Adapter"}</strong>
+      <span>{1+extraPhotos.length} / 6</span>
+    </div>
+    <div className="stylePhotos">
+      {[imageRef,...extraPhotos].map((pic,i) =>
+        <div className="stylePhoto" key={pic.src}>
+          <img src={pic.src} alt={pic.name} title={pic.name} />
+          <button type="button" aria-label={tr(styleRef ? "移除画风参考图" : "移除人物参考图")+" "+(i+1)}
+            onClick={()=>{
+              const rest=[imageRef,...extraPhotos].filter((_,n)=>n!==i);
+              setRef(rest[0] || null,rest.slice(1));
+              setArt(null);
+            }}><X/></button>
+        </div>)}
+      {extraPhotos.length < 5 && <button className="morePhotos"
+        title={styleRef ? "添加画风参考图" : "添加人物参考图"} aria-label={styleRef ? "添加画风参考图" : "添加人物参考图"}
+        onClick={()=>addPhotos.current?.click()}><ImagePlus/></button>}
+    </div>
+    </>
+  );
+  const sizes = kreaSizes;
+  function setShape(next:number[]) {
+    if (next.join() === shape.join()) return true;
+    if (mask && !window.confirm(tr("更改尺寸会清除当前选区，继续吗？"))) return false;
+    if (!["768×768", "1024×1024"].includes(next.join("×"))) {
+      setDraftNoise(null);setTileMode(false);
+    }
+    if (mask) {setMask(null);msg("已更改画布大小，请重新涂选区");}
+    setArt(null);resize(next);return true;
+  }
   const plan = scalePlan(pics, mode, factor);
   const sizeInfo = plan.valid && factor <= 16384
     ? Math.round(input.w * factor) + " × " + Math.round(input.h * factor)
@@ -1887,6 +2002,11 @@ function App() {
   return (
     <div className={"shell " + (dark ? "night" : "")}>
       {upload}
+      {create && <input ref={addPhotos} type="file" hidden multiple
+        accept="image/png,image/jpeg,image/webp" onChange={e=>{
+          void load(e.target.files,true);
+          e.target.value="";
+        }}/>}
       <header>
         <div className="brand">
           <img src="mark.svg" />
@@ -1976,7 +2096,7 @@ function App() {
             throw e;
           }
         }}
-        apply={({ recipe: r, photo, mask, art, models }) => {
+        apply={({ recipe: r, photo, extraPhotos, mask, art, models }) => {
           sessions.current.clear();
           expected.current = "";
           for (const slot of models) {
@@ -1993,6 +2113,7 @@ function App() {
                 [q.refine ? "tiles" : profile(q.key, q.shape)]: q.tuning,
               },
               imageRef: slot.photo,
+              extraPhotos: slot.extraPhotos,
               mask: slot.mask,
               art: slot.art,
               denoise: q.refine ? 0.25 : q.denoise,
@@ -2004,7 +2125,7 @@ function App() {
               negative: q.negative,
             });
           }
-          setRef(photo);
+          setRef(photo, extraPhotos);
           setRecipe(r, true);
           setMask(mask);
           setArt(art);
@@ -2040,7 +2161,7 @@ function App() {
             onDrop={(e) => {
               e.preventDefault();
               highlight(false);
-              load(e.dataTransfer.files);
+              load(e.dataTransfer.files, styleRef || ipRef);
             }}
           >
             <div className="topline">
@@ -2059,7 +2180,7 @@ function App() {
                 )}
               </div>
               <div className="row">
-                {!create && many && group && (
+                {!create && many && group && outputs.some(Boolean) && (
                   <button
                     className="bordered"
                     onClick={() => batchZip(group).catch(err)}
@@ -2146,7 +2267,7 @@ function App() {
                             "min(90%, " + (91 * shape[0]) / shape[1] + "cqh)",
                         }}
                       >
-                        <img src={imageRef!.src} alt="参考图" />
+                        <img src={imageRef!.src} alt="参考图" style={styleRef ? {objectFit:"contain"} : undefined} />
                         {mask && (
                           <img
                             src={mask.overlay}
@@ -2190,10 +2311,10 @@ function App() {
                       <Sparkles /> 试画精修
                     </button>
                   )}
-                {model === "anime" && (
+                {(
                   <button
                     className="bordered"
-                    disabled={busy}
+                    disabled={busy || !fitsPlane(art.w, art.h)}
                     onClick={() => retouch(art)}
                   >
                     <Brush />
@@ -2234,7 +2355,7 @@ function App() {
                       : imageRef
                         ? mask
                           ? "绿色区域将重绘，其余部分保留"
-                          : "参考图预览 · 等比居中裁切"
+                          : styleRef ? "画风参考 · 使用完整图片" : "参考图预览 · 等比居中裁切"
                         : "图片只在本机处理"}
             </div>
             {drag && <div className="drop">松开导入图片</div>}
@@ -2344,7 +2465,7 @@ function App() {
                         className="bordered"
                         disabled={oversized}
                         onClick={() =>
-                          imageRef || model === "krea"
+                          imageRef
                             ? show("replaceRef")
                             : fromEnhance()
                         }
@@ -2410,11 +2531,21 @@ function App() {
                       id="drawing-model"
                       title={guide.checkpoint || undefined}
                       aria-label="绘画模型"
-                      value={modelName}
-                      onChange={(e) => switchModel(e.target.value)}
+                      value={model === "krea" ? variant : modelName}
+                      onChange={(e) => {
+                        const v=e.target.value;
+                        if (Object.prototype.hasOwnProperty.call(kreaModels,v)) {
+                          if (model!=="krea") switchModel("krea");
+                          changeGuide(g=>({...g,variant:v as Variant}));
+                        } else switchModel(v);
+                      }}
                       disabled={editLocked}
                     >
-                      <option value="krea">Krea 2 Turbo · NVFP4 量化版</option>
+                      <optgroup label="Krea 2 Turbo">
+                        {Object.entries(kreaModels).map(([k, label]) => <option key={k} value={k}>
+                          {"Krea 2 Turbo · " + label + (st?.packs[k as Variant].ready ? " ✓" : "")}
+                        </option>)}
+                      </optgroup>
                       <option value="anime">Illustrious XL · 光辉</option>
                       {guide.checkpoint &&
                         !st?.resources?.checkpoint.includes(
@@ -2437,17 +2568,24 @@ function App() {
                     <div>
                       <small>
                         {model === "krea"
-                          ? "文生图 · 8 步默认 · 13.17 GB"
+                          ? "文生图 · 图生图 · 重绘"
                           : guide.checkpoint
                             ? "自备 SDXL · 仅加载可信文件"
                             : "文生图 · 图生图 · 重绘"}
                       </small>
                       {st && !guide.checkpoint && (
-                        <button className="tiny" onClick={() => setup(model)}>
-                          {st.packs[model].ready ? "已就绪" : "安装详情"}
+                        <button className="tiny" onClick={() => setup(model === "krea" ? variant : model)}>
+                          {st.packs[model === "krea" ? variant : model].ready ? "已就绪" : "安装详情"}
                         </button>
                       )}
                     </div>
+                    {professional && <div className="proMeta">
+                      <span>{shape.join(" × ")} px · {((shape[0]*shape[1])/1e6).toFixed(2)} MP</span>
+                      <span>{tuning.steps ?? defaults(model,slot==="draft" ? 512 : 0,refine).steps} 步 · {tuning.sampler ?? defaults(model,0).sampler} · {tuning.scheduler ?? defaults(model,0).scheduler}
+                        {model==="anime" ? " · CFG " + (tuning.cfg ?? 5.5) : " · CFG 1"}</span>
+                      <small>{model==="krea" ? "Turbo 使用固定引导，负面提示词不参与采样。" :
+                        "区域提示词、参考控制与负面提示词见高级选项。"}</small>
+                    </div>}
                     {model === "krea" && (
                       <label className="check">
                         <input
@@ -2456,7 +2594,7 @@ function App() {
                           checked={testing}
                           onChange={(e) => optIn(e.target.checked)}
                         />
-                        确认使用 NVFP4 · 8 GB 显存未实测
+                        确认使用 Krea · 8 GB 显存未实测
                       </label>
                     )}
                   </div>
@@ -2578,9 +2716,10 @@ function App() {
                   )}
                   <label>
                     图片尺寸
+                    <button onClick={()=>showSize(true)}>自定义尺寸</button>
                     {model === "anime" &&
                       st?.compact &&
-                      shape[0] !== 512 &&
+                      shape.join("×") !== "512×512" &&
                       !imageRef && (
                         <button
                           onClick={() => {
@@ -2596,22 +2735,8 @@ function App() {
                     value={shape.join("×")}
                     aria-label="图片尺寸"
                     onChange={(e) => {
-                      const target = e.target.value;
-                      if (
-                        mask &&
-                        !window.confirm(tr("更改尺寸会清除当前选区，继续吗？"))
-                      )
-                        return;
-                      if (!["768×768", "1024×1024"].includes(target)) {
-                        setDraftNoise(null);
-                        setTileMode(false);
-                      }
-                      if (mask) {
-                        setMask(null);
-                        msg("已更改画布大小，请重新涂选区");
-                      }
-                      setArt(null);
-                      resize(e.target.value.split("×").map(Number));
+                      if (e.target.value==="custom") showSize(true);
+                      else setShape(e.target.value.split("×").map(Number));
                     }}
                   >
                     {model === "anime" && (
@@ -2622,12 +2747,16 @@ function App() {
                         步）
                       </option>
                     )}
-                    {["768×768", "768×1024", "1024×768", "1024×1024"].map(
+                    {!(model==="anime" && shape.join("×")==="512×512") && !sizes.includes(shape.join("×")) &&
+                      <option value={shape.join("×")}>{shape.join("×")}</option>}
+                    {sizes.map(
                       (s) => (
                         <option key={s}>{s}</option>
                       ),
                     )}
+                    <option value="custom">自定义尺寸…</option>
                   </select>
+                  <SizeHint shape={shape} anime={model==="anime"}/>
                   {canTile && (
                     <div className="tileOption">
                       <label className="check">
@@ -2647,20 +2776,67 @@ function App() {
                       </small>
                     </div>
                   )}
-                  {model === "anime" && (
-                    <>
+                  <>
                       <label>
-                        参考图 <small>可选 · 等比居中裁切</small>
+                        参考图 <small>{styleRef ? "画风参考 · 使用完整图片" : "可选 · 等比居中裁切"}</small>
                       </label>
                       {imageRef ? (
+                        <>
+                        {model === "krea" && (
+                          <div className="refSettings">
+                            <select aria-label="参考方式" value={styleRef ? "style" : "image"}
+                              onChange={e=>{
+                                const style = e.target.value === "style";
+                                if (style && mask && !window.confirm(tr("切换画风参考会清除选区，继续吗？"))) return;
+                                if (!style && extraPhotos.length && !window.confirm(tr("图生图只保留第一张，继续吗？"))) return;
+                                if (style) setMask(null);
+                                else setExtraPhotos([]);
+                                changeGuide({variant, styleRef:style, weight:guide.weight ?? 1});
+                                setArt(null);
+                              }}>
+                              <option value="image">图生图 · 沿用构图</option>
+                              <option value="style">画风参考 · 重新构图</option>
+                            </select>
+                            {styleRef ? <>
+                              {referenceStrip}
+                              {extraPhotos.length >= 2
+                                ? <p className="caution">3–6 张为实验模式，显存占用较高，效果不稳时请减至 2 张。</p>
+                                : <small>建议 1–2 张，可拖入或粘贴追加。</small>}
+                              <label>画风参考权重 <span>{(guide.weight ?? 1).toFixed(2)}</span></label>
+                              <input type="range" aria-label="画风参考权重" min={0.05} max={2} step={0.05}
+                                value={guide.weight ?? 1} onChange={e=>changeGuide({...guide, weight:+e.target.value})}/>
+                              {extraPhotos.length > 0 && <small>所有参考图共用一个权重。</small>}
+                              <small>{extraPhotos.length ? "本地多图扩展，生成效果取决于模型和显存。" : variant==="kreaInt8" ? "按 Comfy 官方 INT8 示例接入。" : "此精度的画风参考为实验功能，官方示例使用 INT8。"} </small>
+                              <button className="tiny" onClick={()=>setup("kreaStyle")}>
+                                {st?.packs.kreaStyle.ready ? "画风参考组件已就绪" : "安装画风参考 LoRA · 457 MB"}
+                              </button>
+                            </> : <>
+                              <label>重绘强度 <span>{Math.round(denoise*100)}%</span></label>
+                              <input type="range" min={0.1} max={1} step={0.05} value={denoise}
+                                aria-label="重绘强度" onChange={e=>noise(+e.target.value)} />
+                              <small>越低越接近参考图，100% 会重新生成。</small>
+                            </>}
+                          </div>
+                        )}
+                        {ipRef && <div className="refSettings">
+                          {referenceStrip}
+                          <small>{guide.guideOnly ? "仅参考人物，从空白画布生成" : "第一张作底图，整组用于人物参考"}</small>
+                          {professional && <small>{guide.adapter} · {guide.vision} · {guide.combine ?? "average"}</small>}
+                          {!st?.resources?.plugin && <p className="caution">缺少 IP-Adapter 插件，目前只能导出工作流。</p>}
+                        </div>}
                         <div className="refTools">
-                          <button
+                          {!groupRef && <button
                             className="bordered"
                             onClick={() => retouch(imageRef)}
                           >
                             <Brush />
                             {mask ? "修改选区" : "局部重绘"}
-                          </button>
+                          </button>}
+                          {model === "krea" && !styleRef && !mask &&
+                            <button className="tiny" onClick={()=>addPhotos.current?.click()}>添加画风参考图</button>}
+                          {model==="anime" && !mask && !ipRef && adapter && vision &&
+                            <button className="tiny" onClick={()=>addPhotos.current?.click()}>添加人物参考图</button>}
+                          <button className="tiny" onClick={pick}>{groupRef && extraPhotos.length ? "更换整组" : "更换参考图"}</button>
                           {draftNoise !== null && !mask && !art && (
                             <button className="tiny" onClick={returnToDraft}>
                               返回试画
@@ -2679,8 +2855,8 @@ function App() {
                           )}
                           <button
                             className="tiny"
-                            title="移除参考图"
-                            aria-label="移除参考图"
+                            title={groupRef && extraPhotos.length ? "清空参考图" : "移除参考图"}
+                            aria-label={groupRef && extraPhotos.length ? "清空参考图" : "移除参考图"}
                             onClick={() => {
                               if (
                                 !mask ||
@@ -2694,14 +2870,19 @@ function App() {
                             <X />
                           </button>
                         </div>
+                        </>
                       ) : (
-                        <button className="bordered" onClick={pick}>
-                          <ImagePlus />
-                          导入参考图
-                        </button>
+                        <>
+                          <button className="bordered" onClick={pick}>
+                            <ImagePlus />
+                            导入参考图
+                          </button>
+                          <small className="photoHint">{model==="krea" ? "推荐 2 张。多选 2–6 张自动切换到画风参考。" :
+                            adapter && vision ? "多选 2–6 张使用 IP-Adapter，默认平均融合。" :
+                            "图生图使用一张底图。多图需另配 IP-Adapter 和 CLIP Vision。"}</small>
+                        </>
                       )}
                     </>
-                  )}
                   <details
                     className="advanced"
                     onToggle={(e) => {
@@ -2760,7 +2941,16 @@ function App() {
                             }}
                             files={st.resources}
                             guide={guide}
-                            change={changeGuide}
+                            grouped={ipRef && extraPhotos.length > 0}
+                            professional={professional}
+                            change={next=>{
+                              if (extraPhotos.length && !(next.adapter && next.vision)) {
+                                if (!window.confirm(tr("图生图只保留第一张，继续吗？"))) return;
+                                setExtraPhotos([]);
+                              }
+                              if (next.adapter !== guide.adapter || next.vision !== guide.vision) permit(false);
+                              changeGuide(next);
+                            }}
                             reference={!!imageRef}
                             masked={!!mask}
                             refine={refine}
@@ -2869,13 +3059,13 @@ function App() {
                                   : "开始" + title
                           : !st?.runtime
                             ? "准备本地" + (create ? "创作" : "增强")
-                            : st.plans[key].problem
+                            : st.plans[requiredPack].problem
                               ? "查看安装问题"
-                              : st.plans[key].resume
-                                ? st.plans[key].download
-                                  ? "继续下载 · " + fmt(st.plans[key].download)
+                              : st.plans[requiredPack].resume
+                                ? st.plans[requiredPack].download
+                                  ? "继续下载 · " + fmt(st.plans[requiredPack].download)
                                   : "继续校验"
-                                : "下载模型 · " + size(st.packs[key])}
+                                : (requiredPack === "kreaStyle" ? "下载画风参考 · " : "下载模型 · ") + fmt(st.plans[requiredPack].download)}
               </button>
               {!busy && !ready && !create && sample ? (
                 <button className="tiny sampleInstall" onClick={run}>
@@ -3069,6 +3259,8 @@ function App() {
                             >
                               <Download />
                             </button>
+                            <button className="deleteArt" title="删除作品" aria-label="删除作品"
+                              onClick={() => removeArt(h)}><Trash2 /></button>
                           </div>
                         </div>
                       </div>
@@ -3080,9 +3272,12 @@ function App() {
           </div>
         </section>
       )}
+      {sizeOpen && <CustomSize anime={model==="anime"} shape={shape} source={imageRef} close={()=>showSize(false)}
+        apply={n => {if (setShape(n)) showSize(false);}}/>}
       {preview && (
         <GalleryView
           entry={preview}
+          remove={() => removeArt(preview)}
           close={() => view(null)}
           disabled={busy}
           edit={async () => {
@@ -3143,6 +3338,8 @@ function App() {
           existing={edit === imageRef ? mask : null}
           close={() => retouch(null)}
           apply={(m) => {
+            if (model === "krea") changeGuide({variant});
+            setExtraPhotos([]);
             setReference(edit);
             setTileMode(false);
             setDraftNoise(null);
@@ -3243,11 +3440,9 @@ function App() {
             </button>
             {dialog === "consent" ? (
               <>
-                <h2>使用 Krea 2 Turbo 量化版？</h2>
-                <p>
-                  NVFP4 模型仅支持文生图。8 GB
-                  显存尚未实测，显存不足可能导致生成失败。仅在本窗口记住选择，确认后不会自动下载或生图。
-                </p>
+                <h2>使用 Krea 2 Turbo？</h2>
+                <p>当前精度 {kreaModels[variant]}</p>
+                <p>大画布和参考图会增加内存占用。确认仅在本窗口有效，不会自动下载或生图。</p>
                 <button
                   className="primary"
                   onClick={() => {
@@ -3274,9 +3469,7 @@ function App() {
                 <h2>用当前图片作参考？</h2>
                 <p>
                   原有描述会保留。
-                  {model === "krea"
-                    ? "这会切换到光辉 XL，并替换它原有的参考图和选区。Krea 的设置会保留。"
-                    : "这会替换创作页的参考图并清除原选区。"}
+                  这会替换创作页的参考图并清除原选区。
                   已保存的作品不受影响。
                 </p>
                 <button className="primary" onClick={fromEnhance}>
@@ -3374,7 +3567,7 @@ function App() {
                 />
                 <h3>本机信息</h3>
                 <p>
-                  ImageFusion Studio　2.0.2 ·{" "}
+                  ImageFusion Studio　2.0.5 ·{" "}
                   {desktop ? "桌面版 · WebView2" : "浏览器模式"}
                 </p>
                 {desktop && (
@@ -3560,20 +3753,20 @@ function App() {
                       ))}
                     </div>
                     <p>
-                      下载总量 {size(target)}。仅下载以上文件。请先阅读
+                      文件合计 {size(target)}。已有文件通过校验后会复用。请先阅读
                       <a target="_blank" rel="noreferrer" href={target.source}>
                         模型说明与许可 ↗
                       </a>
                       。已下载的权重可按清单目录放入 data/models。
                     </p>
-                    {dialog === "krea" && (
+                    {dialog?.startsWith("krea") && (
                       <label className="check">
                         <input
                           type="checkbox"
                           checked={testing}
                           onChange={(e) => optIn(e.target.checked)}
                         />
-                        确认试用 NVFP4，了解内存不足可能导致任务失败
+                        确认试用 Krea，了解内存不足可能导致任务失败
                       </label>
                     )}
                   </>
@@ -3657,7 +3850,7 @@ function App() {
                     busy ||
                     !!issue ||
                     (!target && (!hw?.windows || !!st?.runtime)) ||
-                    (dialog === "krea" && !testing)
+                    (dialog?.startsWith("krea") && !testing)
                   }
                   className="primary"
                   onClick={() =>

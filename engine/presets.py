@@ -48,8 +48,9 @@ def normalize(item):
         raise ValueError("重绘强度超出可选范围")
     seed = item.get("seed")
     layers = item.get("layers", [])
-    if not isinstance(layers, list) or len(layers) > len(ROLES):
-        raise ValueError("仅支持角色、画风和光影三个 LoRA")
+    allowed = ROLES + (("叠加 4", "叠加 5") if key == "krea" else ())
+    if not isinstance(layers, list) or len(layers) > len(allowed):
+        raise ValueError("Krea 最多五项 LoRA，SDXL 最多三项")
     accepted = []
     roles = set()
     for layer in layers:
@@ -57,7 +58,7 @@ def normalize(item):
             raise ValueError("请检查本地 LoRA")
         role = layer.get("role")
         strength = layer.get("strength")
-        if role not in ROLES or role in roles or type(strength) not in (int, float):
+        if role not in allowed or role in roles or type(strength) not in (int, float):
             raise ValueError("请检查 LoRA 分类与权重")
         roles.add(role)
         accepted.append(
@@ -93,7 +94,7 @@ def normalize(item):
             "prompt": draft.strip() or "preview",
             "inputSize": [512, 512],
         },
-        "draft.png" if refine else None,
+        "draft.png" if refine or guide.get("styleRef") or guide.get("control") or guide.get("adapter") else None,
     )
     return saved
 

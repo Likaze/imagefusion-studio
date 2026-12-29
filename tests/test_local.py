@@ -22,8 +22,8 @@ class Selection(unittest.TestCase):
         quick = config(shape=[512, 512])
         self.assertEqual(types(graph("anime", quick))["KSampler"]["steps"], 12)
         self.assertEqual(types(graph("anime", config()))["KSampler"]["steps"], 24)
-        with self.assertRaises(ValueError):
-            graph("krea", quick)
+        # The same dimensions on Turbo must keep the Krea sampler.
+        self.assertEqual(types(graph("krea", quick))["KSampler"]["steps"], 8)
 
     def test_composite_retains_original(self):
         g = graph("anime", config(_mask="mark.png", compact=True), "photo.png")

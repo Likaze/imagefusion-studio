@@ -54,8 +54,8 @@ function badge(r: Recipe) {
   );
 }
 function conflict(r: Recipe, p: Props) {
-  if (r.key === "krea" && p.reference)
-    return "Krea 只支持文生图。请先移除参考图，当前设置已保留。";
+  if (r.guide?.styleRef && (!p.reference || p.masked))
+    return "画风参考需要参考图，请先导入图片并取消选区。";
   if ((r.guide?.control || r.guide?.adapter) && !p.reference)
     return "请先导入参考图";
   if (p.masked && (r.refine || r.shape.join() !== p.current.shape.join()))

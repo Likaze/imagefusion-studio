@@ -71,12 +71,12 @@ def required_nodes():
                 alpha=True,
                 inputSize=[128, 128],
                 compact=compact,
+                denoise=0.55,
                 layers=[dict(file="test.safetensors", strength=0.5)],
             )
             for img in (
                 (None, "input.png")
-                if key == "anime"
-                else ((None,) if key == "krea" else ("input.png",))
+                if key in ("anime", "krea") else ("input.png",)
             ):
                 nodes.update(n["class_type"] for n in graph(key, args, img).values())
             if key == "anime":

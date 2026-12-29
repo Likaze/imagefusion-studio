@@ -33,6 +33,11 @@ jobs:
       - run: python tests/ui_pick.py
       - run: python tests/ui_language.py
       - run: python tests/ui_restart.py
+      - run: python tests/ui_sdxl.py
+      - run: python tests/ui_krea.py
+      - run: python tests/ui_delete.py
+      - run: python tests/ui_enhance.py
+      - run: python tests/ui_recovery.py
       - if: runner.os == 'Windows'
         run: |
           python -m pip install ziglang==0.13.0
@@ -40,3 +45,52 @@ jobs:
           python tools/package.py
           python tools/verify_release.py
         shell: cmd
+      - if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v2.0.5 ')
+        name: Package Windows release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
+          if (!(Test-Path $nsis)) { throw "NSIS is missing" }
+          python tools/build_installer.py --makensis "$nsis" --sevenzip "7z"
+          if ($LASTEXITCODE -ne 0) { throw "Installer check failed" }
+          python tools/source.py
+          if ($LASTEXITCODE -ne 0) { throw "Source package failed" }
+          $files = Get-ChildItem -File ImageFusion-Studio-2.0.5-*
+          if ($files.Count -ne 3) { throw "Expected installer, portable and source archives" }
+          $files | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() + "  " + $_.Name } | Set-Content SHA256SUMS.txt -Encoding ascii
+      - if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v2.0.5 ')
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-2.0.5
+          if-no-files-found: error
+          path: |
+            ImageFusion-Studio-2.0.5-*
+            SHA256SUMS.txt
+
+  publish:
+    needs: regression
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v2.0.5 ')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-2.0.5
+      - name: Verify and publish v2.0.5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          cat > release.md <<'NOTES'
+          **Windows x64 更新**　安装版请下载 `ImageFusion-Studio-2.0.5-Setup-x64.exe`。退出工作室，备份 `data` 后在原安装目录更新。便携版请用 `-win64.zip`，解压到新目录后迁移数据。
+
+          - 光辉 XL 新增自定义尺寸。配置 SDXL IP-Adapter、CLIP Vision 和插件后支持 1–6 张人物参考图。默认平均融合，专业版可选 5 种融合方式。
+          - Krea 2 Turbo 新增图生图、局部重绘、画风参考、手动尺寸和模型精度选项。画风参考需要专用 LoRA，建议 1–2 张，3–6 张为实验功能。
+          - 作品支持单张删除，确认后 PNG 移到 `data/trash`。极简版与专业版可在设置中切换。
+
+          安装包未签名，不含模型。自动化检查不包含 Windows 实机安装和 GPU 出图。项目自有代码使用 MIT 许可，欢迎 Fork 继续开发。第三方模型和组件遵循各自许可。
+          NOTES
+          gh release create v2.0.5 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ImageFusion Studio 2.0.5 · 多图参考与自定义尺寸" --notes-file release.md ImageFusion-Studio-2.0.5-* SHA256SUMS.txt

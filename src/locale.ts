@@ -13,6 +13,70 @@ export function language(id: Language) {
 }
 const phrases = new Map<string, string[]>();
 const lexicon = `
+多图融合方式|Combine references|複数画像の合成方法
+平均 · 推荐|Average · Recommended|平均 · 推奨
+归一化平均|Normalized average|正規化平均
+拼接 · 显存占用较高|Concatenate · Uses more VRAM|連結 · VRAM 使用量増
+相加|Add|加算
+相减 · 第一张减去其余图的均值|Subtract the average of the others from the first|最初の画像から残りの平均を減算
+各图居中裁为 512×512。ControlNet 和图生图只取第一张，IP-Adapter 使用整组。|Center-cropped to 512×512. ControlNet and image to image use the first image. IP-Adapter uses all.|各画像は中央で 512×512 に切り抜きます。ControlNet と画像生成は 1 枚目、IP-Adapter は全画像を使用します。
+添加人物参考图|Add IP-Adapter reference|人物参照を追加
+移除人物参考图|Remove IP-Adapter reference|人物参照を外す
+清空参考图|Clear references|参照画像をクリア
+仅参考人物，从空白画布生成|Reference only · Start on an empty canvas|人物のみ参照、空のキャンバスから生成
+第一张作底图，整组用于人物参考|Use the first image as the base and all images as references|1 枚目を元画像、全画像を人物参照に使用
+缺少 IP-Adapter 插件，目前只能导出工作流。|IP-Adapter plugin missing. Export only.|IP-Adapter 未導入。書き出しのみ。
+多选 2–6 张使用 IP-Adapter，默认平均融合。|Choose 2–6 images for IP-Adapter. Default is average.|IP-Adapter は 2～6 枚。標準は平均。
+图生图使用一张底图。多图需另配 IP-Adapter 和 CLIP Vision。|Use one base image. Multiple references require IP-Adapter and CLIP Vision.|元画像は 1 枚。複数参照には IP-Adapter と CLIP Vision が必要です。
+大画布可能重复构图或耗尽显存，建议先试 1024×1024。|Large canvases can repeat subjects or run out of VRAM. Try 1024×1024 first.|大きな画像は構図の繰り返しや VRAM 不足の可能性があります。まず 1024×1024 をお試しください。
+Turbo 使用固定引导，负面提示词不参与采样。|Turbo uses fixed guidance. Negative prompts are inactive.|Turbo のガイダンスは固定。ネガティブ指定は無効です。
+区域提示词、参考控制与负面提示词见高级选项。|Find regions, reference controls and negative prompts under Advanced.|領域指定、参照制御、ネガティブ指定は詳細設定にあります。
+画风参考图|Style references|画風参照画像
+添加画风参考图|Add style references|画風参照画像を追加
+移除画风参考图|Remove style reference|画風参照画像を外す
+最多 6 张画风参考图，请先移除多余图片|Up to six style references. Remove an image first.|画風参照は最大 6 枚です。先に画像を外してください。
+图生图只保留第一张，继续吗？|Image to image keeps only the first image. Continue?|画像から生成に切り替えると最初の 1 枚だけ残ります。続行しますか？
+建议 1–2 张，可拖入或粘贴追加。|1–2 recommended. Drop or paste to add.|推奨は 1～2 枚。ドロップや貼り付けで追加できます。
+3–6 张为实验模式，显存占用较高，效果不稳时请减至 2 张。|3–6 images are experimental and require more VRAM. Try two if results vary.|3～6 枚は試験的な機能で VRAM を多く使います。不安定な場合は 2 枚に減らしてください。
+所有参考图共用一个权重。|One strength applies to all references.|強さは全画像共通です。
+更换整组|Replace all|すべて差し替える
+清空画风参考图|Clear style references|画風参照をすべて外す
+本地多图扩展，生成效果取决于模型和显存。|Local multi-image extension. Results depend on the model and VRAM.|複数画像は独自拡張です。結果はモデルと VRAM に依存します。
+推荐 2 张。多选 2–6 张自动切换到画风参考。|Two recommended. Select 2–6 images to switch to style reference.|2～6 枚を選択すると画風参照に切り替わります。
+使用 Krea 2 Turbo？|Use Krea 2 Turbo?|Krea 2 Turbo を使いますか？
+确认使用 Krea · 8 GB 显存未实测|Use Krea · Untested on 8 GB VRAM|Krea を使用 · VRAM 8 GB は未検証
+确认试用 Krea，了解内存不足可能导致任务失败|Use Krea. Low memory may cause failures.|Krea を使用。メモリ不足で失敗することがあります
+当前精度|Selected precision|現在の精度
+大画布和参考图会增加内存占用。确认仅在本窗口有效，不会自动下载或生图。|Large canvases and references use more memory. Applies to this window only. Downloads and generation require separate actions.|大きな画像や参照画像はメモリ使用量が増加します。確認はこのウィンドウのみ有効です。ダウンロードや生成は自動では始まりません。
+自定义尺寸|Custom size|サイズを指定
+自定义尺寸…|Custom size…|サイズを指定…
+宽度 (px)|Width (px)|幅 (px)
+高度 (px)|Height (px)|高さ (px)
+交换宽高|Swap width and height|縦横を入れ替える
+锁定比例|Lock aspect ratio|縦横比を固定
+匹配参考图|Match reference|参照画像に合わせる
+宽高为 8 的倍数，单边 16–16384 px，画布最多约 3355 万像素。|Use multiples of 8 from 16 to 16384 px. Maximum canvas size is about 33.55 MP.|各辺は 16～16384 px で 8 の倍数。上限は約 3355 万画素。
+请检查宽高范围|Check width and height|幅と高さを確認してください
+超过本地画布缓冲上限|Canvas exceeds the local buffer limit|キャンバスの容量を超えています
+对齐到|Align to|次のサイズに調整
+应用尺寸|Apply size|サイズを適用
+超出 Turbo 常用 2K 范围，可能耗尽显存或影响构图。|Above the usual 2K range. VRAM may run out or composition may suffer.|通常の 2K を超えています。VRAM 不足や構図の乱れにご注意ください。
+较大画布，显存不足时请降低尺寸。|Large canvas. Reduce dimensions if VRAM runs out.|大きな画像です。VRAM が不足する場合はサイズを下げてください。
+参考方式|Reference mode|参照方法
+图生图 · 沿用构图|Image to image · Keep composition|画像から生成 · 構図を保持
+画风参考 · 重新构图|Style reference · New composition|画風参照 · 新しい構図
+画风参考 · 使用完整图片|Style reference · Full image|画風参照 · 画像全体
+画风参考权重|Style weight|画風の強さ
+画风参考专用 LoRA|Style reference LoRA|画風参照用 LoRA
+画风参考示例使用此精度|Used in the style reference example|画風参照の例で使用
+按 Comfy 官方 INT8 示例接入。|Based on the Comfy INT8 example.|Comfy の INT8 サンプルに準拠。
+此精度的画风参考为实验功能，官方示例使用 INT8。|Experimental at this precision. The example uses INT8.|この精度では試験的な機能です。公式例は INT8 を使用。
+切换画风参考会清除选区，继续吗？|Switching to style reference clears the mask. Continue?|画風参照に切り替えると選択範囲が消えます。続行しますか？
+画风参考组件已就绪|Style reference ready|画風参照の準備完了
+安装画风参考 LoRA · 457 MB|Install style LoRA · 457 MB|画風参照 LoRA を導入 · 457 MB
+下载画风参考 ·|Download style reference ·|画風参照をダウンロード ·
+叠加 4|Layer 4|レイヤー 4
+叠加 5|Layer 5|レイヤー 5
 增强|Enhance|高画質化
 创作|Create|生成
 模型|Models|モデル
@@ -91,10 +155,8 @@ SeedVR2 · 目标尺寸|SeedVR2 · Target size|SeedVR2 · 出力サイズ
 Krea 2 Turbo · NVFP4 量化版|Krea 2 Turbo · NVFP4|Krea 2 Turbo · NVFP4 量子化
 Illustrious XL · 光辉|Illustrious XL|Illustrious XL
 本地 SDXL|Local SDXL|ローカル SDXL
-文生图 · 8 步默认 · 13.17 GB|Text to image · 8 steps · 13.17 GB|テキスト生成 · 標準 8 ステップ · 13.17 GB
 文生图 · 图生图 · 重绘|Text, image & inpainting|テキスト・画像・修復
 自备 SDXL · 仅加载可信文件|Local SDXL · Use trusted files|信頼できる SDXL のみ
-确认使用 NVFP4 · 8 GB 显存未实测|Use NVFP4 · Untested on 8 GB VRAM|NVFP4 を使用 · VRAM 8 GB は未検証
 安装详情|Details|詳細
 已就绪|Ready|準備完了
 中文选词|Tag picker|タグ選択
@@ -176,9 +238,11 @@ Illustrious XL · 光辉|Illustrious XL|Illustrious XL
 添加模型|Add model|モデル追加
 打开底模文件夹，放入 SDXL .safetensors 后刷新|Open folder, add SDXL .safetensors and refresh|フォルダーに SDXL .safetensors を追加して更新
 确认使用 Krea|Confirm Krea|Krea の使用を確認
-使用 Krea 2 Turbo 量化版？|Use Krea 2 Turbo NVFP4?|Krea 2 Turbo NVFP4 を使いますか？
 本窗口确认使用|Enable in this window|このウィンドウで有効化
-NVFP4 模型仅支持文生图。8 GB 显存尚未实测，显存不足可能导致生成失败。仅在本窗口记住选择，确认后不会自动下载或生图。|Text to image only. Untested on 8 GB GPUs. Low VRAM can cause failures. Applies to this window only. Downloads and generation require separate actions.|テキストからの生成専用。VRAM 8 GB では未検証で、メモリ不足の可能性があります。このウィンドウでのみ有効です。ダウンロードや生成は自動では始まりません。
+删除作品|Delete image|作品を削除
+删除这张作品？|Delete this image?|この作品を削除しますか？
+图片将移到 data/trash，工程中将无法打开这张成图。已导出的副本不受影响。|Moves the image to data/trash. Projects will lose access to this result. Exported copies are kept.|画像は data/trash に移動し、プロジェクトから開けなくなります。書き出したコピーは残ります。
+已移到 data/trash|Moved to data/trash|data/trash に移動しました
 作品预览|Preview|プレビュー
 返回作品|Back to gallery|作品に戻る
 在新画布编辑|Edit on new canvas|新しいキャンバスで編集
@@ -211,7 +275,6 @@ NVFP4 模型仅支持文生图。8 GB 显存尚未实测，显存不足可能导
 详情|Details|詳細
 实验|Beta|試験版
 模型说明与许可 ↗|Model card & license ↗|モデル情報とライセンス ↗
-确认试用 NVFP4，了解内存不足可能导致任务失败|Use NVFP4. Low memory may cause failures.|NVFP4 を使用。メモリ不足で失敗することがあります
 查看补装清单|Review missing files|不足ファイルを確認
 查看问题|Review problem|問題を確認
 备份异常项|Back up invalid files|異常ファイルをバックアップ
@@ -273,7 +336,6 @@ NVFP4 模型仅支持文生图。8 GB 显存尚未实测，显存不足可能导
 清空|Clear|クリア
 请选择模型目录内的 safetensors 文件名|Choose a local safetensors file|ローカルの safetensors を選択
 从图提词 · WD ViT v3|Tag image · WD ViT v3|タグ抽出 · WD ViT v3
-仅文生图，8 GB 显存下尚未验证|Text to image · Untested on 8 GB VRAM|テキスト生成 · VRAM 8 GB は未検証
 二次元绘画，支持参考图和 LoRA|Anime art with references and LoRA|参照画像と LoRA 対応のアニメイラスト
 从插画推测标签，单独运行，不占用显卡推理引擎|Extract tags on CPU without the GPU engine|GPU エンジンを使わず CPU でタグを抽出
 保存提示词、画风、LoRA 和参数。参考图和选区不写入配方。|Save prompts, style, LoRA and settings. References and masks are excluded.|プロンプト・画風・LoRA・設定を保存。画像とマスクは含みません。

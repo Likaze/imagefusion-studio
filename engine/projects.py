@@ -7,6 +7,7 @@ import sqlite3
 import time
 import uuid
 
+from image_limits import MAX_STYLE_REFS, MAX_EDGE
 import presets
 import guidance
 
@@ -30,6 +31,7 @@ def prepare(c):
                     for slot in [doc, *doc.get("models", [])]:
                         if slot.get("image"):
                             refs.add(slot["image"])
+                        refs.update(slot.get("extraImages", []))
                 except (AttributeError, ValueError, TypeError):
                     return
     orphan = [
@@ -75,7 +77,6 @@ def validate_slot(c, doc):
             raise ValueError("作品名称无效")
     if ref is not None and (
         not isinstance(ref, str)
-        or recipe["key"] != "anime"
         or not c.execute("SELECT 1 FROM project_images WHERE id=?", (ref,)).fetchone()
     ):
         raise ValueError("请重新选择工程参考图")
@@ -83,7 +84,7 @@ def validate_slot(c, doc):
     if (
         not isinstance(strokes, list)
         or len(strokes) > 4096
-        or (strokes and (not ref or recipe["refine"]))
+        or (strokes and (not ref or recipe["refine"] or recipe.get("guide", {}).get("styleRef")))
         or (recipe["refine"] and not ref)
     ):
         raise ValueError("工程选区无效")
@@ -118,7 +119,7 @@ def validate_slot(c, doc):
         if count > 180000 or any(
             not isinstance(pt, list)
             or len(pt) != 2
-            or any(type(x) not in (float, int) or not -8192 <= x <= 8192 for x in pt)
+            or any(type(x) not in (float, int) or not -MAX_EDGE <= x <= MAX_EDGE for x in pt)
             for pt in points
         ):
             raise ValueError("笔迹过长或超出范围")
@@ -127,7 +128,19 @@ def validate_slot(c, doc):
     )
     if guide:
         recipe["guide"] = guide
-    return dict(recipe=recipe, image=ref, art=art, origin=origin, strokes=strokes)
+    slot = dict(recipe=recipe, image=ref, art=art, origin=origin, strokes=strokes)
+    extras = doc.get("extraImages", [])
+    if (not isinstance(extras, list) or len(extras) >= MAX_STYLE_REFS or
+            (extras and (not ref or strokes or not guidance.supports_group(recipe["key"], guide)))):
+        raise ValueError("请检查工程的参考图")
+    if extras:
+        for digest in extras:
+            if not isinstance(digest, str) or not c.execute(
+                "SELECT 1 FROM project_images WHERE id=?", (digest,)
+            ).fetchone():
+                raise ValueError("工程缺少参考图")
+        slot["extraImages"] = extras
+    return slot
 
 
 def validate(c, doc):

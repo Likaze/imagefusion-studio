@@ -47,6 +47,8 @@ def verify():
                 "ui/after.png",
                 "docs/studio.png",
                 "docs/compare.png",
+                "engine/krea.json",
+                "src/Krea.tsx",
                 "engine/metrics.py",
                 "engine/desktop.py",
                 "engine/composite.py",

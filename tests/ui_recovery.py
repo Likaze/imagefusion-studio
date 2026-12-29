@@ -64,7 +64,7 @@ def check(base):
                 b"fixture"
             )
         page.locator(".modelActions button").last.click()
-        expect(picker.locator("option")).to_have_count(82)
+        expect(picker.locator("option")).to_have_count(87)
         prompt.fill("新草稿")
         expect(status).to_have_text("草稿已保存")
         page.reload()

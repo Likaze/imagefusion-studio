@@ -100,7 +100,8 @@ export function propose(
   }
   for (const [i, v] of best)
     result.push({ role: roles[i], strength: weights[i], file: v.file });
-  return result.sort((a, b) => roles.indexOf(a.role) - roles.indexOf(b.role));
+  const order = krea ? [...roles, "叠加 4", "叠加 5"] : roles;
+  return result.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
 }
 export function withTriggers(
   draft: string,

@@ -20,6 +20,7 @@ type Photo = {
 export type Slot = {
   recipe: Recipe;
   photo: Photo | null;
+  extraPhotos: Photo[];
   art: Photo | null;
   mask: MaskDraft | null;
 };
@@ -67,6 +68,7 @@ function fingerprint(d: Draft) {
         )
         .sort(([a], [b]) => a.localeCompare(b)),
       slot.photo?.src,
+      slot.extraPhotos.map(pic => pic.src),
       slot.art?.local,
       selectionId(slot.mask),
     ]),
@@ -130,8 +132,17 @@ export function Projects(p: Props) {
         cache.set(slot.photo, image);
       }
     }
+    const extraImages: string[] = [];
+    for (const photo of slot.extraPhotos) {
+      let hash = cache.get(photo);
+      if (!hash) {
+        hash = await p.upload(photo);
+        cache.set(photo, hash);
+      }
+      extraImages.push(hash);
+    }
     return {
-      image,
+      image, extraImages,
       recipe: slot.recipe,
       origin: slot.photo?.local,
       art: slot.art?.local,
@@ -253,7 +264,13 @@ export function Projects(p: Props) {
     }
     const art = doc.art ? await p.output(doc.art).catch(() => null) : null;
     if (doc.art && !art) p.message("成图文件缺失，已恢复其他内容");
-    return { recipe: doc.recipe, photo, mask, art };
+    const extraPhotos: Photo[] = [];
+    for (const hash of doc.extraImages || []) {
+      const pic = await p.load(hash);
+      cache.set(pic, hash);
+      extraPhotos.push(pic);
+    }
+    return { recipe: doc.recipe, photo, extraPhotos, mask, art };
   }
   function open(item: Item, previous = false, draft = false) {
     if (p.blocked || locking) return;

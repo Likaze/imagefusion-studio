@@ -25,7 +25,7 @@ import {
 import {
   type Layer,
   type LibraryHints,
-  roles,
+  roles as commonRoles,
   weights,
   match,
   description,
@@ -66,6 +66,7 @@ export function Mixer({
   krea: boolean;
 }) {
   const [q, search] = useState("");
+  const roles = krea ? [...commonRoles, "叠加 4", "叠加 5"] : commonRoles;
   const filtered = files.filter((x) =>
     description(x, info).toLowerCase().includes(q.trim().toLowerCase()),
   );
@@ -77,7 +78,7 @@ export function Mixer({
     .slice(0, 3);
   function set(i: number, file: string, v?: number) {
     const a = layers.filter((x) => x.role !== roles[i]);
-    if (file) a.push({ role: roles[i], file, strength: v ?? weights[i] });
+    if (file) a.push({ role: roles[i], file, strength: v ?? weights[i] ?? 0.5 });
     change(a.sort((x, y) => roles.indexOf(x.role) - roles.indexOf(y.role)));
   }
   return (
@@ -188,8 +189,8 @@ export function Mixer({
                 <input
                   type="range"
                   aria-label={r + "权重"}
-                  min={0}
-                  max={1}
+                  min={krea ? -2 : 0}
+                  max={krea ? 2 : 1}
                   step={0.05}
                   value={active.strength}
                   onChange={(e) => set(i, active.file, +e.target.value)}
@@ -417,13 +418,14 @@ function Pairing({
   const text = triggers ? activated : subject,
     final = compose(text, style, false, p.krea);
   const missing = mix.some((l) => !p.files.includes(l.file));
+  const roles = p.krea ? [...commonRoles, "叠加 4", "叠加 5"] : commonRoles;
   const mismatch = mix.some((l) => !compatible(l.file, p.info, p.krea));
   const count = defaults.filter(
     (t) => !p.layers.find((x) => x.file === t.file),
   ).length;
   function change(i: number, file: string, v?: number) {
     const next = mix.filter((l) => l.role !== roles[i]);
-    if (file) next.push({ role: roles[i], file, strength: v ?? weights[i] });
+    if (file) next.push({ role: roles[i], file, strength: v ?? weights[i] ?? 0.5 });
     update(next.sort((a, b) => roles.indexOf(a.role) - roles.indexOf(b.role)));
   }
   return (
@@ -512,8 +514,8 @@ function Pairing({
                   <div className="picklook amount">
                     <input
                       type="range"
-                      min={0}
-                      max={1}
+                      min={p.krea ? -2 : 0}
+                      max={p.krea ? 2 : 1}
                       step={0.05}
                       value={active.strength}
                       aria-label={"搭配" + r + "强度"}

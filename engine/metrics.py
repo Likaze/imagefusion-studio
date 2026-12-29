@@ -26,7 +26,7 @@ class Meter:
         self.stop = threading.Event()
         self.start = time.monotonic()
         self.snapshot = dict(
-            version="2.0.2",
+            version="2.0.5",
             key=data["key"],
             started=int(time.time()),
             samples=0,
