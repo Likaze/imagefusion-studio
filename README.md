@@ -2,13 +2,13 @@
 
 Windows 本地 AI 绘画工作室。用中文选词或从参考图提词，在同一个窗口里生图、重绘、放大，也可以从不同版本里挑出喜欢的细节，合成一张图。
 
-> **维护结束 · v2.0.1 最终版 · 2026-12-30**
+> **维护结束 · v2.0.2 最终修正版 · 2026-12-30**
 >
-> 这是我发布的最后一个版本。从今天起，我不再更新或维护 ImageFusion Studio。感谢大家使用，也欢迎你 [Fork 这个仓库](https://github.com/Likaze/imagefusion-studio/fork)，继续开发并发布自己的版本。
+> v2.0.2 修正了放大倍率限制。项目仍然停止维护。感谢大家使用，也欢迎你 [Fork 这个仓库](https://github.com/Likaze/imagefusion-studio/fork)，继续开发并发布自己的版本。
 >
 > 项目自有代码沿用 [MIT 许可](LICENSE)，请保留原版权和许可声明。第三方组件、模型和插画各有使用条件，见[第三方说明](THIRD_PARTY.md)。接手开发可以从[开发指南](RESUME.md)和[测试记录](TESTING.md)开始。
 
-**[下载 Windows x64 安装版](https://github.com/Likaze/imagefusion-studio/releases/download/v2.0.1/ImageFusion-Studio-2.0.1-Setup-x64.exe)** · [便携版](https://github.com/Likaze/imagefusion-studio/releases/download/v2.0.1/ImageFusion-Studio-2.0.1-win64.zip) · [开发者源码](https://github.com/Likaze/imagefusion-studio/releases/download/v2.0.1/ImageFusion-Studio-2.0.1-source.zip) · [发布说明与校验值](https://github.com/Likaze/imagefusion-studio/releases/tag/v2.0.1)
+**[下载 Windows x64 安装版](https://github.com/Likaze/imagefusion-studio/releases/download/v2.0.2/ImageFusion-Studio-2.0.2-Setup-x64.exe)** · [便携版](https://github.com/Likaze/imagefusion-studio/releases/download/v2.0.2/ImageFusion-Studio-2.0.2-win64.zip) · [开发者源码](https://github.com/Likaze/imagefusion-studio/releases/download/v2.0.2/ImageFusion-Studio-2.0.2-source.zip) · [发布说明与校验值](https://github.com/Likaze/imagefusion-studio/releases/tag/v2.0.2)
 
 安装版会创建桌面和开始菜单快捷方式。便携版完整解压后双击 `ImageFusion.exe`。两种版本都不含模型权重，首次使用 AI 功能时按需安装。主要界面支持简体中文、English 和日本語。
 
@@ -106,7 +106,7 @@ ComfyUI API 图的导出入口仍在专业版「工作流」。任意第三方�
 
 ### 安装版
 
-双击 ImageFusion-Studio-2.0.1-Setup-x64.exe，选择安装目录，点击「安装」。默认安装到当前用户的 %LOCALAPPDATA%\Programs\ImageFusion Studio，自动创建桌面和开始菜单图标。引擎、模型和作品存放在安装目录下的 data 中，建议选空间充足的盘。安装程序本身不下载模型。
+双击 ImageFusion-Studio-2.0.2-Setup-x64.exe，选择安装目录，点击「安装」。默认安装到当前用户的 %LOCALAPPDATA%\Programs\ImageFusion Studio，自动创建桌面和开始菜单图标。引擎、模型和作品存放在安装目录下的 data 中，建议选空间充足的盘。安装程序本身不下载模型。
 
 从便携版迁移时，新旧目录要分开。安装完成先取消勾选「启动 ImageFusion Studio」，再将已关闭的旧版目录拖到新目录下的 Migrate.cmd。安装版更新前，先退出工作室并备份数据，再用原路径安装。卸载可在 Windows「已安装的应用」中选择 ImageFusion Studio。卸载保留 data，重新安装时选同一目录即可继续使用。
 
@@ -234,8 +234,9 @@ ComfyUI API 图的导出入口仍在专业版「工作流」。任意第三方�
 | `data/webview2/` | 本机窗口缓存，升级不复制 |
 | `data/install.log`、`data/engine.log` | 安装和推理日志 |
 
-- 常规导入支持 PNG、JPEG 和 WebP 静态图片，单文件最多 24 MB。「创作 → 从图提词」支持最多 2500 万像素，长边最多 10000 像素。增强和参考图最多 350 万像素，单边 32–4096 像素。
-- 保真输出最多 1000 万像素，细节增强最多 500 万像素，最长边均为 5000 像素。额外添加的局部改图须为小于 64 MB 的同尺寸非交错 8 位 RGB/RGBA PNG。
+- 支持 PNG、JPEG 和 WebP 静态图。导入、提词和局部取用共用本地单图缓冲限制，长边最多 16384 px，总计不超过 33554432 像素（RGBA 解码后 128 MiB），文件最多 136 MiB。局部改图仍需同尺寸非交错 8 位 RGB/RGBA PNG。
+- 两种增强模式都可选 1.5×、2×、4×，或输入不小于 1 的小数倍率。切换模式保留倍率。批量时按每一张的目标尺寸校验，显存提醒不阻止提交。
+- [Real-ESRGAN Anime](https://github.com/xinntao/Real-ESRGAN) 原生输出 4×，其他倍率再缩放，超过 4× 的部分是插值。[SeedVR2](https://github.com/Comfy-Org/ComfyUI/blob/v0.50.0/comfy_extras/nodes_seedvr.py) 先缩放至目标尺寸再增强，目标短边至少 2 像素。调用 [ImageScale](https://github.com/Comfy-Org/ComfyUI/blob/v0.50.0/nodes.py) 时单边上限为 16384 px，保真原生 4× 不经过此节点。超出本地编辑缓冲的成图仍可导出原文件。大图能否完成取决于显存、内存及运行环境。
 - 图片在本机处理。临时草稿也会将描述、参考图和已确认的选区存入本机作品库。退出前请保存结果，并保留原文件。
 - 不要公开整个 `data` 目录。反馈问题时遮住个人路径、提示词和本地网址中 `#` 后的会话密钥。
 

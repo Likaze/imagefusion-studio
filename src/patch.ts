@@ -1,3 +1,4 @@
+import { fitsPlane } from "./imageSize";
 import { readPNG, writePNG } from "./png";
 
 export type Source = {
@@ -40,7 +41,7 @@ export class Patches {
   constructor(s: Source) {
     this.w = s.w;
     this.h = s.h;
-    if (!s.w || !s.h || s.w * s.h > 10000000 || s.rgba.length !== 4 * s.w * s.h)
+    if (!fitsPlane(s.w, s.h) || s.rgba.length !== 4 * s.w * s.h)
       throw Error("无效的底图");
     this.ids = new Uint8Array(s.w * s.h);
     this.sources = [s];

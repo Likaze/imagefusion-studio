@@ -6,12 +6,13 @@ import struct
 import time
 import uuid
 import zlib
+from image_limits import PNG_BYTES, input_size
 
 
 def inspect_png(raw):
     """Accept only the minimal RGBA8 format produced by the local compositor."""
-    if len(raw) > 50_000_000 or raw[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError("请选择 50 MB 以内的合成 PNG")
+    if len(raw) > PNG_BYTES or raw[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("请选择 136 MiB 以内的合成 PNG")
     offset = 8
     for typ in (b"IHDR", b"IDAT", b"IEND"):
         if offset + 12 > len(raw):
@@ -29,8 +30,7 @@ def inspect_png(raw):
             if size != 13 or raw[offset + 16 : end] != bytes([8, 6, 0, 0, 0]):
                 raise ValueError("请使用静态 RGBA8 图片")
             w, h = struct.unpack_from(">II", raw, offset + 8)
-            if not (1 <= w <= 5000 and 1 <= h <= 5000 and w * h <= 10_000_000):
-                raise ValueError("合成图超出尺寸限制")
+            input_size([w, h])
         elif kind == b"IDAT":
             stride = 4 * w + 1
             decoder = zlib.decompressobj()

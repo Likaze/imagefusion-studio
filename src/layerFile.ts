@@ -1,3 +1,4 @@
+import { fitsPlane, planePixels } from "./imageSize";
 import { Patches, type LayerState } from "./patch";
 import { crc } from "./png";
 // Fixed layout: IFS1, big-endian header length + CRC, JSON, mask bits, RGBA planes.
@@ -35,7 +36,7 @@ function check(ok: unknown): asserts ok {
   if (!ok) throw Error("图层工程不完整或格式不兼容");
 }
 export async function readLayers(blob: Blob) {
-  check(blob.size >= 12 && blob.size <= 211000000);
+  check(blob.size >= 12 && blob.size <= 12 + 16384 + planePixels * 21);
   const prefix = new DataView(await blob.slice(0, 12).arrayBuffer());
   const n = prefix.getUint32(4);
   check(prefix.getUint32(0) === 0x49465331 && n <= 16384);
@@ -46,8 +47,7 @@ export async function readLayers(blob: Blob) {
   );
   const count = w * h;
   check(
-    [w, h].every((v) => Number.isInteger(v) && v > 0 && v <= 5000) &&
-      count <= 10000000,
+    Number.isInteger(w) && Number.isInteger(h) && fitsPlane(w, h),
   );
   check(
     Array.isArray(names) &&

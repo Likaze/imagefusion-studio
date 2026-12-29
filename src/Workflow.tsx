@@ -668,7 +668,7 @@ export function WorkflowDialog({
           {fast &&
             (data.scale === 4 ? (
               <p className="flowHint">
-                4× 直接输出模型结果。选 1.5× 或 2× 时，可以调整缩放算法。
+                4× 直接输出模型结果，无需二次缩放。
               </p>
             ) : (
               <>
@@ -679,7 +679,7 @@ export function WorkflowDialog({
                   change={(v) => tune("filter", v)}
                 />
                 <p className="flowHint">
-                  先用模型放大 4 倍，再缩到所选尺寸。线条过锐时可试试「柔和」。
+                  先用模型放大 4 倍，再按所选算法调整到目标尺寸。
                 </p>
               </>
             ))}

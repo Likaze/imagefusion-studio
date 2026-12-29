@@ -1,3 +1,4 @@
+import { fitsPlane, inputHint, pngBytes } from "./imageSize";
 export type Tag = { text: string; score: number };
 // Let the creator opt in to copying compression, blur or overlay artifacts.
 export function suggested(tags: Tag[]) {
@@ -91,7 +92,7 @@ function positive(value: string) {
   return "";
 }
 export async function metadata(file: Blob) {
-  if (file.size > 24 * 1024 ** 2) return null;
+  if (file.size > pngBytes) return null;
   const bytes = new Uint8Array(await file.arrayBuffer()),
     view = new DataView(bytes.buffer);
   if (
@@ -158,8 +159,7 @@ export async function raster(src: string, box?: Region) {
     sy = Math.floor((box?.y ?? 0) * H),
     w = Math.min(W - sx, Math.max(1, Math.round(W * (box?.width ?? 1)))),
     h = Math.min(H - sy, Math.max(1, Math.round(H * (box?.height ?? 1))));
-  if (Math.max(W, H) > 10000 || W * H > 25000000)
-    throw Error("建议先裁出画面主体，使用 2500 万像素以内的图片");
+  if (!fitsPlane(W, H)) throw Error(inputHint);
   const c = document.createElement("canvas");
   c.width = c.height = 448;
   const ctx = c.getContext("2d", { willReadFrequently: true })!;

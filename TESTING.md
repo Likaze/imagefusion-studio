@@ -1,5 +1,10 @@
 # ImageFusion Studio 测试记录和实机验收
 
+## 2.0.2
+
+- Linux 通过 TypeScript 构建、102 项 Python 测试、18 项 Node 测试和六组 Chromium 回归。新增 tests/ui_enhance.py 覆盖模型切换、两种模式的 2× 与 4×、手输 2.25×、超限提示、批量校验及工作流导出。
+- 1206 × 1484 测试图导出的 SeedVR2 4× 工作流目标为 4824 × 5936。未加载模型权重，未测 GPU 推理、显存峰值或 Windows 安装和卸载。
+
 ## 2.0.1
 
 - Linux 环境通过前端构建、99 项 Python 测试、17 项 Node 测试和五组 Chromium 回归。新增 tests/ui_recovery.py 覆盖 80 个占位文件、连续切换 6 个本地模型、草稿恢复、跨模型选区、取消改尺寸与移除参考图、作品预览与另开编辑、保存快捷键和四种窗口尺寸。

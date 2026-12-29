@@ -7,6 +7,7 @@ import zipfile
 
 from graph import PACKS, SCALES, graph
 from run import validate_png
+from image_limits import input_size
 
 
 def plan_graph(data, *, exporting=False, prefix="Mica-reference"):
@@ -35,14 +36,7 @@ def plan_graph(data, *, exporting=False, prefix="Mica-reference"):
         raise ValueError("请检查种子")
     spec["compact"] = data.get("compact") is True
     if size is not None:
-        if not (
-            isinstance(size, list)
-            and len(size) == 2
-            and all(type(x) is int and 32 <= x <= 4096 for x in size)
-            and size[0] * size[1] <= 3500000
-        ):
-            raise ValueError("图片尺寸超出工作流范围")
-        spec["inputSize"] = size
+        spec["inputSize"] = input_size(size)
         spec["alpha"] = data.get("alpha") is True
         source = prefix + ".png"
     if data.get("masked"):

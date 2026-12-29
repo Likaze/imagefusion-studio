@@ -1,6 +1,6 @@
-# ImageFusion Studio 2.0.1 开发存档
+# ImageFusion Studio 2.0.2 开发存档
 
-v2.0.1 是原作者维护的最后一个版本。欢迎 Fork 后继续开发。Windows 安装与卸载、原生窗口和 GPU 推理仍需实机验证。桌面窗口需要系统 WebView2 运行时。便携包包含 Windows 启动器、嵌入式 Python、预构建 UI、源码、测试和第三方声明。开发者源码包保留 UI 和运行依赖，省略 Windows EXE 和 Python。没有捆绑模型、LoRA 或用户数据。
+v2.0.2 是原作者维护的最后一个版本。欢迎 Fork 后继续开发。Windows 安装与卸载、原生窗口和 GPU 推理仍需实机验证。桌面窗口需要系统 WebView2 运行时。便携包包含 Windows 启动器、嵌入式 Python、预构建 UI、源码、测试和第三方声明。开发者源码包保留 UI 和运行依赖，省略 Windows EXE 和 Python。没有捆绑模型、LoRA 或用户数据。
 
 ## 产品和实现
 
@@ -38,7 +38,7 @@ v2.0.1 是原作者维护的最后一个版本。欢迎 Fork 后继续开发。W
 
 1. 修改创作页时，在 src/main.tsx 搜索 drawing-model。Krea 和光辉共用这个选择框，本地 SDXL 使用同一列表的分组。切换不下载模型。图生图和区域提示词仅在 SDXL 下开放。
 2. 用 npm ci、npm run build、npm test 依次安装依赖、构建和测试。预构建资源也需提交。语言翻译依赖 package.json 中的 JSX runtime 别名。
-3. 安装 Playwright 后依次运行 tests/ui_recovery.py、tests/ui_language.py、tests/ui_pick.py、tests/ui_smoke.py、tests/ui_restart.py。可用 MICA_TEST_BROWSER 指定 Chromium。使用临时数据目录，无需模型。
+3. 安装 Playwright 后依次运行 tests/ui_enhance.py、tests/ui_recovery.py、tests/ui_language.py、tests/ui_pick.py、tests/ui_smoke.py、tests/ui_restart.py。可用 MICA_TEST_BROWSER 指定 Chromium。使用临时数据目录，无需模型。
 4. 用 python tools/build_desktop.py、python tools/package.py、python tools/verify_release.py 生成并检查便携包。更新版本可用 python tools/bump.py 后接版本号，再重新构建前端与启动器。
 5. 在已有便携版构建环境中安装 NSIS 3，运行 `python tools/build_installer.py` 生成安装程序。可加 `--sevenzip 7z` 解包比对安装内容。运行 `python tools/source.py` 生成开发者源码包。
 6. 迁移前关闭旧程序并备份 data，把旧版文件夹拖到全新解压目录的 Migrate.cmd。回退用旧目录。自装节点需单独检查来源和版本。

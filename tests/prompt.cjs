@@ -333,3 +333,26 @@ test("compressed preview cache respects byte and item limits, touches and replac
   c.put("large", new Blob(["large file"]));
   assert.equal(c.bytes, 4);
 });
+
+test("scale presets, typed ratios, per-node limits and batch validation", () => {
+  const {scalePlan, fitsPlane} = load("imageSize");
+  const pics = [{w:1206, h:1484}];
+  for (const mode of ["fast", "detail"]) {
+    for (const factor of [1.5, 2, 2.25, 4]) {
+      const p = scalePlan(pics, mode, factor);
+      assert.equal(p.blocked, false);
+      assert.equal(p.targets[0].h, 1484 * factor);
+    }
+    for (const bad of [0, NaN, Infinity, -1, 0.2]) {
+      assert.ok(scalePlan(pics, mode, bad).blocked);
+    }
+    const batch = scalePlan([...pics, {w:8193,h:80}], mode, 2);
+    assert.ok(batch.blocked);
+    assert.equal(batch.edge, 1);
+    assert.equal(batch.max, 1.999);
+  }
+  assert.ok(fitsPlane(4824,5936));
+  assert.ok(!fitsPlane(9000,9000));
+  assert.equal(scalePlan([{w:4500,h:1000}], "fast", 4).blocked,false);
+  assert.equal(scalePlan([{w:4500,h:1000}], "detail", 4).blocked,true);
+});

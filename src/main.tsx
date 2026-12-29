@@ -1,3 +1,4 @@
+import { fitsPlane, inputHint, pngBytes, scalePlan } from "./imageSize";
 import { PreviewCache } from "./thumbCache";
 import { language, tr, type Language } from "./locale";
 import { Regions, type Area } from "./Regions";
@@ -328,11 +329,6 @@ async function batchZip(id: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(src), 30000);
 }
-function exceeds(p: Pic, k: Key, n: number) {
-  const w = Math.round(p.w * n),
-    h = Math.round(p.h * n);
-  return w * h > (k === "detail" ? 5000000 : 10000000) || Math.max(w, h) > 5000;
-}
 // Bound large decodes. Only the small thumbnail URL stays in the gallery.
 let previewLoads = 0;
 const previews: Array<() => void> = [];
@@ -352,7 +348,7 @@ async function thumbnail(file: string, signal: AbortSignal) {
     const w = header.getUint32(0),
       h = header.getUint32(4),
       k = Math.min(1, 448 / Math.max(w, h));
-    if (!w || !h || w * h > 10000000) throw Error("图片过大");
+    if (!w || !h || w * h > 0x7fffffff / 4) throw Error("图片过大");
     if (k === 1) return raw;
     const c = document.createElement("canvas");
     c.width = Math.max(1, Math.round(w * k));
@@ -773,8 +769,10 @@ function App() {
   const [input, setInput] = useState<Pic>(example),
     [result, setResult] = useState<Pic | null>(exampleResult),
     [art, setArt] = useState<Pic | null>(null);
-  const [factor, scale] = useState(2),
-    [mode, choose] = useState<"fast" | "detail">("fast"),
+  const [scaleText, setScaleText] = useState("2");
+  const factor = Number(scaleText);
+  const scale = (value: number) => setScaleText(String(value));
+  const [mode, choose] = useState<"fast" | "detail">("fast"),
     [model, setModel] = useState<"anime" | "krea">("krea"),
     [prompt, text] = useState(""),
     [shape, resize] = useState([768, 768]);
@@ -1207,7 +1205,7 @@ function App() {
         areas: create && model === "anime" && !refine ? areas : undefined,
         guide: selectedGuide,
         key,
-        title: st.packs[key].title,
+        title: selectedGuide?.checkpoint || st.packs[key].title,
         compact: st.compact,
         shape,
         scale: factor,
@@ -1438,6 +1436,7 @@ function App() {
     }
   }
   async function run() {
+    if (limit) return;
     if (!st) return show("offline");
     if (!st.runtime) {
       refresh();
@@ -1520,20 +1519,13 @@ function App() {
       for (const f of all) {
         if (
           !["image/png", "image/jpeg", "image/webp"].includes(f.type) ||
-          f.size > 24 * 1024 ** 2
+          f.size > pngBytes
         )
-          throw Error("请选择 24 MB 以内的 PNG、JPG 或 WebP");
+          throw Error("请选择 136 MiB 以内的 PNG、JPG 或 WebP");
         const u = URL.createObjectURL(f);
         urls.push(u);
         const p = await picture(u, f.name);
-        if (
-          p.w * p.h > 3500000 ||
-          Math.max(p.w, p.h) > 4096 ||
-          Math.min(p.w, p.h) < 32
-        )
-          throw Error(
-            f.name + " · 请选择 350 万像素以内的图片，单边 32–4096 像素",
-          );
+        if (!fitsPlane(p.w, p.h)) throw Error(f.name + " · " + inputHint);
         list.push(p);
       }
       if (create) {
@@ -1546,11 +1538,6 @@ function App() {
         resetResults();
         batch(list.length > 1 ? list : []);
         setInput(list[0]);
-        if (
-          list.some((p) => exceeds(p, mode, factor)) &&
-          list.every((p) => !exceeds(p, mode, 1.5))
-        )
-          scale(1.5);
       }
     } catch (e) {
       urls.forEach((u) => URL.revokeObjectURL(u));
@@ -1660,7 +1647,6 @@ function App() {
   function adjust(k: "fast" | "detail") {
     if (mode === k) return;
     choose(k);
-    scale(k === "fast" && pics.every((p) => !exceeds(p, k, 2)) ? 2 : 1.5);
     resetResults();
   }
   async function restore(h: Entry) {
@@ -1744,7 +1730,6 @@ function App() {
           if (h.key === "detail") setDetailSeed(h.seed);
         } else {
           setInput(pic);
-          if (exceeds(pic, mode, factor)) scale(1.5);
         }
         go("enhance");
       }
@@ -1790,8 +1775,18 @@ function App() {
   const name = hw?.gpu
     .replace("NVIDIA GeForce ", "")
     .replace(" Laptop GPU", "");
-  const sizeInfo =
-    Math.round(input.w * factor) + " × " + Math.round(input.h * factor);
+  const plan = scalePlan(pics, mode, factor);
+  const sizeInfo = plan.valid && factor <= 16384
+    ? Math.round(input.w * factor) + " × " + Math.round(input.h * factor)
+    : "—";
+  function changeScale(value: string) {
+    if (Number(value) !== factor) {
+      resetResults();
+      if (input === example && Number(value) === 2 && mode === "fast")
+        setResult(exampleResult);
+    }
+    setScaleText(value);
+  }
   const estimate =
     dialog && st && (dialog === "runtime" || dialog in st.packs)
       ? st.plans[dialog as Key | "runtime"]
@@ -1803,16 +1798,8 @@ function App() {
     estimate?.problem ||
     extraPlan?.problem ||
     (hw && diskNeeded > hw.disk ? "可用空间不足，请清理磁盘后重试。" : "");
-  const oversized =
-    !create &&
-    pics.some(
-      (p) =>
-        p.w * p.h > 3500000 ||
-        Math.max(p.w, p.h) > 4096 ||
-        Math.min(p.w, p.h) < 32,
-    );
-  const limit =
-    oversized || (!create && pics.some((p) => exceeds(p, key, factor)));
+  const oversized = !create && pics.some((p) => !fitsPlane(p.w, p.h));
+  const limit = !create && (oversized || plan.blocked);
   const notice = preparing ? (
     <p className="progress">准备本地图片…</p>
   ) : busy ||
@@ -2218,7 +2205,6 @@ function App() {
                   onClick={() => {
                     resetGroup();
                     setInput(art);
-                    if (exceeds(art, mode, factor)) scale(1.5);
                     go("enhance");
                   }}
                 >
@@ -2282,25 +2268,31 @@ function App() {
                       </span>
                     </button>
                   ))}
-                  <label>放大倍率</label>
+                  <div className="scaleHead">
+                    <label htmlFor="scale-input">放大倍率</label>
+                    <small>{mode === "fast" ? "Real-ESRGAN · 原生 4×" : "SeedVR2 · 目标尺寸"}</small>
+                  </div>
                   <div className="factors">
                     {[1.5, 2, 4].map((n) => (
                       <button
                         key={n}
-                        disabled={editLocked || (mode === "detail" && n === 4)}
+                        disabled={editLocked || oversized || scalePlan(pics, mode, n).blocked}
+                        aria-pressed={factor === n}
                         className={factor === n ? "selected" : ""}
-                        onClick={() => {
-                          scale(n);
-                          if (n !== factor) {
-                            resetResults();
-                            if (input === example && n === 2 && mode === "fast")
-                              setResult(exampleResult);
-                          }
-                        }}
+                        onClick={() => changeScale(String(n))}
                       >
                         {n}×
                       </button>
                     ))}
+                    <div className="scaleInput">
+                      <input id="scale-input" type="number" inputMode="decimal"
+                        aria-label="自定义放大倍率" min="1" step="any"
+                        aria-invalid={plan.blocked} disabled={editLocked || oversized}
+                        value={scaleText} placeholder="自定义"
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => changeScale(e.target.value)} />
+                      <span>×</span>
+                    </div>
                   </div>
                   <div className="dimensions">
                     <span>
@@ -2309,12 +2301,31 @@ function App() {
                     <ArrowRight size={15} />
                     <b>{sizeInfo}</b>
                   </div>
-                  {limit && (
-                    <p className="caution">
-                      {oversized
-                        ? "图片超出再次增强的输入上限，可使用「局部取用」或从作品页导出。"
-                        : "超出当前模式上限，请降低倍率或选择小图。"}
+                  {limit ? (
+                    <p className="caution" role="alert">
+                      {oversized ? "再次增强需要满足输入限制。" + inputHint
+                        : !plan.valid ? "请输入至少 1 倍的倍率，支持小数。"
+                        : plan.tiny ? "SeedVR2 的目标短边至少为 2 px。"
+                        : (many ? "第 " + (plan.edge + 1) + " 张超限。" : "") +
+                          "缩放节点单边最多 16384 px，" + (many ? "本批" : "本图") +
+                          "建议不超过 " + plan.max + "×。" +
+                          (mode === "fast" && plan.max < 4 ? "原生 4× 可直接输出。" : "")}
                     </p>
+                  ) : (
+                    <>
+                      {mode === "fast" && factor !== 4 && (
+                        <small className="scaleHint">{factor > 4
+                          ? "超过 4× 的部分由插值放大，不会增加模型细节。"
+                          : "先按原生 4× 处理，再缩至目标尺寸。"}</small>
+                      )}
+                      {plan.heavy && (
+                        <p className="caution" role="status">
+                          {mode === "detail"
+                            ? "大图会占用较多显存，可直接尝试。显存不足时请降低倍率。"
+                            : "原生 4× 处理需要较多内存，可直接尝试。内存不足时请缩小原图。"}
+                        </p>
+                      )}
+                    </>
                   )}
                   <div className="bridgeActions">
                     <strong>
@@ -2716,7 +2727,7 @@ function App() {
                     </summary>
                     {model === "anime" && (
                       <>
-                        {imageRef && (
+                        {imageRef && !selectedGuide?.guideOnly && (
                           <>
                             <label>
                               重绘强度{" "}
@@ -2734,13 +2745,11 @@ function App() {
                               }
                             />
                             <small>
-                              {selectedGuide?.guideOnly
-                                ? "仅参考时不使用重绘强度"
-                                : "越低越接近参考图"}
+                              越低越接近参考图
                             </small>
                           </>
                         )}
-                        {st?.resources && (
+                        {st?.resources && imageRef && !refine && (
                           <Guidance
                             pin={() => {
                               const n =
@@ -3301,7 +3310,7 @@ function App() {
                 <h3>03　导入与导出</h3>
                 <p>
                   可拖入或粘贴，增强保留透明度，参考图铺白底。每批最多 12
-                  张，单张输入限 350 万像素。完成后导出
+                  张，倍率可输入小数。完成后导出
                   PNG，作品自动保留在本机。
                 </p>
                 <h3>04　开始创作</h3>
@@ -3365,7 +3374,7 @@ function App() {
                 />
                 <h3>本机信息</h3>
                 <p>
-                  ImageFusion Studio　2.0.1 ·{" "}
+                  ImageFusion Studio　2.0.2 ·{" "}
                   {desktop ? "桌面版 · WebView2" : "浏览器模式"}
                 </p>
                 {desktop && (

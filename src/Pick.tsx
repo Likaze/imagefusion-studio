@@ -25,6 +25,7 @@ import {
   ImagePlus,
   LoaderCircle,
 } from "lucide-react";
+import { fitsPlane, inputHint } from "./imageSize";
 import { readPNG } from "./png";
 import { colors, Patches, type Source, type View } from "./patch";
 type Pic = { src: string; name: string; w: number; h: number; local?: string };
@@ -168,8 +169,7 @@ export function Pick({ pair, close, save, get, recent }: Props) {
     );
     obs.observe(area.current!);
     (async () => {
-      if (w * h > 10000000 || Math.max(w, h) > 5000)
-        throw Error("单张最多 1000 万像素，长边不超过 5000。");
+      if (!fitsPlane(w, h)) throw Error("局部取用 · " + inputHint);
       const b = await source(
         pair.base,
         w,

@@ -128,7 +128,7 @@ def _piece(item, tmp, pos, tick):
     label = Path(item["file"]).name
     expected = item["size"]
     tick("连接下载源 · " + label, pos, expected)
-    headers = {"User-Agent": "ImageFusionStudio/2.0.1", "Accept-Encoding": "identity"}
+    headers = {"User-Agent": "ImageFusionStudio/2.0.2", "Accept-Encoding": "identity"}
     if expected > CHUNK:
         headers["Range"] = f"bytes={pos}-{min(pos + CHUNK, expected) - 1}"
     elif pos:

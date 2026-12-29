@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib import error, request
 
 from graph import PACKS, SCALES, graph
+from image_limits import input_size
 from install import (
     BASE,
     COMFY,
@@ -97,8 +98,7 @@ def validate_png(data):
     if len(data) < 33 or data[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
         raise ValueError("请使用 PNG 图片")
     w, h = struct.unpack(">II", data[16:24])
-    if not (32 <= min(w, h) and max(w, h) <= 4096 and w * h <= 3500000):
-        raise ValueError("请使用 350 万像素以内的图片，单边 32–4096 像素")
+    input_size([w, h])
     if b"acTL" in data[: data.find(b"IDAT")]:
         raise ValueError("暂不支持动态图片")
     return [w, h]
@@ -158,8 +158,6 @@ def risk(key, stats):
         raise ValueError("系统可提交的内存不足 1 GiB，请先关闭占内存的应用。")
     if stats["ram"] and stats["free"] < (4 if key == "krea" else 2) * 1024**3:
         raise ValueError("可用内存不足，请关闭其他应用再试")
-    if key == "krea" and stats["vram"] and stats["vram"] < 7.5 * 1024**3:
-        raise ValueError("显存不足以试用 Krea")
     if stats["vram"] and stats["vfree"] < 1024**3:
         raise ValueError("剩余显存不足 1 GiB")
 

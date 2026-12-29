@@ -1,3 +1,4 @@
+import { pngBytes } from "./imageSize";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -593,9 +594,9 @@ export function Reader(p: RefProps) {
     if (!file) return;
     if (
       !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
-      file.size > 24 * 1024 ** 2
+      file.size > pngBytes
     )
-      return fail("请选择 24 MB 以内的 PNG、JPG 或 WebP");
+      return fail("请选择 136 MiB 以内的 PNG、JPG 或 WebP");
     analyze(false);
     crop(undefined);
     pick(false);
@@ -705,7 +706,7 @@ export function Reader(p: RefProps) {
           <button className="dropzone" onClick={() => input.current?.click()}>
             <ImagePlus size={30} />
             <strong>拖入、粘贴或选择图片</strong>
-            <small>PNG、JPG、WebP · 24 MB 以内</small>
+            <small>PNG、JPG、WebP · 136 MiB 以内</small>
           </button>
           <div className="row">
             {p.src && (

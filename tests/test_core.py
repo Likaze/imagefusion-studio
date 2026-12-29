@@ -71,8 +71,8 @@ class LockedModels(unittest.TestCase):
             d["UNETLoader"]["unet_name"], "seedvr2_3b_int8_convrot.safetensors"
         )
         self.assertIn("SeedVR2PostProcessing", d)
-        with self.assertRaises(ValueError):
-            graph("detail", config(scale=2), "test.png")
+        doubled = types(graph("detail", config(scale=2), "test.png"))
+        self.assertEqual(doubled["ImageScale"]["width"], 3840)
 
     def test_fast(self):
         d = types(graph("fast", config(), "test.png"))

@@ -64,6 +64,14 @@ const lexicon = `
 动漫线条与色块，优先保留原画|Preserve original lines and flat colors|線や塗りを維持
 补全细节，可能改变五官或纹理|Adds detail and may change facial features or textures|顔や質感が変わる場合があります
 放大倍率|Scale|拡大率
+自定义放大倍率|Custom scale|倍率を入力
+Real-ESRGAN · 原生 4×|Real-ESRGAN · Native 4×|Real-ESRGAN · ネイティブ 4×
+SeedVR2 · 目标尺寸|SeedVR2 · Target size|SeedVR2 · 出力サイズ
+先按原生 4× 处理，再缩至目标尺寸。|Upscaled at 4×, then resized to the target.|4 倍に拡大後、指定サイズに縮小します。
+超过 4× 的部分由插值放大，不会增加模型细节。|Above 4×, interpolation adds no model detail.|4 倍を超える部分は補間拡大です。
+请输入至少 1 倍的倍率，支持小数。|Enter a scale of at least 1. Decimals are allowed.|1 以上の倍率を入力してください。小数も使えます。
+大图会占用较多显存，可直接尝试。显存不足时请降低倍率。|Large outputs need more VRAM. If memory runs out, reduce the scale.|大きな出力には多くの VRAM が必要です。不足時は倍率を下げてください。
+原生 4× 处理需要较多内存，可直接尝试。内存不足时请缩小原图。|Native 4× uses more memory. If needed, reduce the input size.|4 倍処理には多くのメモリが必要です。不足時は入力を小さくしてください。
 推理模型|Model|推論モデル
 换图|Replace|画像変更
 输入图|Input|入力

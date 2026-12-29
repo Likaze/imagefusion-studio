@@ -2,11 +2,12 @@
 
 import json
 import guidance
+from image_limits import target
 from pathlib import Path, PureWindowsPath
 
 PACKS = json.loads(Path(__file__).with_name("models.json").read_text(encoding="utf-8"))
 SHAPES = ((768, 768), (768, 1024), (1024, 768), (1024, 1024))
-SCALES = {"fast": (1.5, 2, 4), "detail": (1.5, 2)}
+SCALES = frozenset({"fast", "detail"})
 
 
 # Only adjust the numerical controls supported by each native workflow.
@@ -156,12 +157,11 @@ def graph(key, job, image=None):
     if key in SCALES:
         if not image:
             raise ValueError("请先选择一张图")
-        factor = float(job["scale"])
-        if factor not in SCALES[key]:
-            raise ValueError("不支持该倍率")
-        w, h = [int(v * factor + 0.5) for v in job["inputSize"]]
-        if w * h > (5000000 if key == "detail" else 10000000) or max(w, h) > 5000:
-            raise ValueError("超过本版单图上限，请降低倍率或使用小图")
+        factor = job.get("scale")
+        w, h = target(key, job["inputSize"], factor)
+        # Tile only the VAE. Never reduce the requested canvas or the sampler resolution.
+        if key == "detail" and w * h >= 3840 * 2160:
+            small = True
         if key == "fast":
             model = node("UpscaleModelLoader", model_name=names[0])
             final = node("ImageUpscaleWithModel", upscale_model=model, image=src)

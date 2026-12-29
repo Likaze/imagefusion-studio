@@ -16,6 +16,7 @@ import time
 import traceback
 import uuid
 import desktop
+from image_limits import PNG_BYTES
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -503,10 +504,14 @@ class Handler(BaseHTTPRequestHandler):
             if typ == "application/json"
             else data
         )
+        self.response_headers(typ, len(body), code)
+        self.wfile.write(body)
+
+    def response_headers(self, typ, length, code=200):
         self.send_response(code)
         for header, value in [
             ("Content-Type", typ),
-            ("Content-Length", str(len(body))),
+            ("Content-Length", str(length)),
             ("Cache-Control", "no-store"),
             ("Referrer-Policy", "no-referrer"),
             ("X-Content-Type-Options", "nosniff"),
@@ -518,7 +523,6 @@ class Handler(BaseHTTPRequestHandler):
         ]:
             self.send_header(header, value)
         self.end_headers()
-        self.wfile.write(body)
 
     def dispatch(self, post):
         host = "127.0.0.1:" + str(self.server.server_port)
@@ -615,10 +619,14 @@ class Handler(BaseHTTPRequestHandler):
                 re.fullmatch("output/" + ARTNAME, path)
                 and not (BASE / path).is_symlink()
             ):
-                return self.send((BASE / path).read_bytes(), "image/png")
+                with (BASE / path).open("rb") as image:
+                    self.response_headers("image/png", os.fstat(image.fileno()).st_size)
+                    shutil.copyfileobj(image, self.wfile)
+                return
         else:
             size = int(self.headers.get("Content-Length", "0"))
-            if size < 0 or size > (50000000 if path == "composite" else 26000000):
+            limit = PNG_BYTES if path in {"stage", "project-image", "composite"} else 26000000
+            if size < 0 or size > limit:
                 raise ValueError("图片过大，请压缩后再试")
             raw = self.rfile.read(size)
             if path == "composite":

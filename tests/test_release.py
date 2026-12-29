@@ -74,6 +74,9 @@ class Release(unittest.TestCase):
         self.assertEqual(app.gallery()[0]["shape"], [3, 2])
         self.assertRegex(second["file"], app.ARTNAME)
 
+    def test_wide_composite(self):
+        self.assertEqual(composite.inspect_png(png(5001, 1)), [5001, 1])
+
     def test_invalid_mix_never_saved(self):
         for bad in (
             png()[:-1],
@@ -81,7 +84,7 @@ class Release(unittest.TestCase):
             png(raw=b""),
             png(raw=bytes(1000)),
             png(raw=b"\x05" + bytes(25)),
-            png(5001, 1),
+            png(16385, 1),
             png(0, 1),
             png()[:11] + b"\x00" + png()[12:],
         ):
@@ -186,6 +189,6 @@ class Release(unittest.TestCase):
 
     def test_version(self):
         self.assertEqual(
-            json.loads((ROOT / "package.json").read_text())["version"], "2.0.1"
+            json.loads((ROOT / "package.json").read_text())["version"], "2.0.2"
         )
-        self.assertIn("2,0,1,0", (ROOT / "tools/launcher.rc").read_text())
+        self.assertIn("2,0,2,0", (ROOT / "tools/launcher.rc").read_text())

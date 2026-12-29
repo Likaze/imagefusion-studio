@@ -1,7 +1,7 @@
 // Adapted from PatchPick by PatchPick contributors. MIT. See licenses/PatchPick.txt.
 /* Lossless pixel path. The preview canvas never supplies imported samples for export. */
-const sig = [137, 80, 78, 71, 13, 10, 26, 10],
-  maxPixels = 10000000;
+import { fitsPlane, inputHint, pngBytes } from "./imageSize";
+const sig = [137, 80, 78, 71, 13, 10, 26, 10];
 const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
   for (let j = 0; j < 8; j++) i = (i >>> 1) ^ (i & 1 ? 0xedb88320 : 0);
   return i >>> 0;
@@ -27,7 +27,7 @@ function requireOK(cond: unknown, msg = "PNG 数据有误或格式未支持。")
   if (!cond) throw Error(msg);
 }
 export async function readPNG(file: Blob) {
-  requireOK(file.size < 64000000, "单张 PNG 需要小于 64 MB。");
+  requireOK(file.size <= pngBytes, "单张 PNG 最多 136 MiB。");
   let u = new Uint8Array(await file.arrayBuffer()),
     v = new DataView(u.buffer);
   requireOK(
@@ -56,8 +56,7 @@ export async function readPNG(file: Blob) {
       h = v.getUint32(j + 12);
       n = a[9] === 2 ? 3 : 4;
       requireOK(
-        w > 0 && h > 0 && w <= 5000 && h <= 5000 && w * h <= maxPixels,
-        "单边上限 5000 px，总像素上限 1000 万。",
+        fitsPlane(w, h), inputHint,
       );
       requireOK(
         a[8] === 8 && [2, 6].includes(a[9]) && !a[10] && !a[11] && !a[12],
@@ -130,11 +129,7 @@ export async function writePNG(w: number, h: number, rgba: Uint8ClampedArray) {
   requireOK(
     Number.isInteger(w) &&
       Number.isInteger(h) &&
-      w > 0 &&
-      h > 0 &&
-      w <= 5000 &&
-      h <= 5000 &&
-      w * h <= maxPixels &&
+      fitsPlane(w, h) &&
       rgba.length === 4 * w * h,
   );
   let hdr = new Uint8Array(13),

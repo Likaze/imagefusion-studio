@@ -431,6 +431,19 @@ p {
   height: 11px;
   stroke-width: 3.4;
 }
+.scaleHead, .scaleInput {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.scaleHead { margin: 20px 0 9px; gap: 6px; flex-wrap: wrap; }
+.scaleHead label { margin: 0; }
+.scaleHead small, .scaleHint, .scaleInput span { color: var(--muted); font-size: 12px; }
+.scaleHint { display: block; margin: -12px 0 14px; }
+.scaleInput { border: 1px solid var(--edge); border-radius: 9px; padding: 0 8px; width: 30%; }
+.scaleInput:focus-within { outline: 2px solid var(--ink); }
+.scaleInput input { width: 100%; min-width: 0; border: 0; outline: none; background: transparent; color: var(--ink); font-size: 14px; text-align: center; appearance: textfield; }
+.scaleInput input::-webkit-inner-spin-button { appearance: none; }
 .factors {
   display: flex;
   gap: 9px;
@@ -439,7 +452,7 @@ p {
   border: 1px solid var(--edge);
   border-radius: 9px;
   flex: 1;
-  padding: 10px;
+  padding: 10px 4px;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
