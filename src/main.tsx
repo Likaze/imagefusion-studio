@@ -1,3 +1,12 @@
+import { PreviewCache } from "./thumbCache";
+import { language, tr, type Language } from "./locale";
+import { Regions, type Area } from "./Regions";
+import { Guidance, type Guide, type Resources } from "./Guidance";
+import { Projects, type ProjectControls, type Slot } from "./Projects";
+import { QueuePanel, type QueueInfo } from "./Queue";
+import { ListOrdered } from "lucide-react";
+import { Maintenance, type Report } from "./Maintenance";
+import { desktop } from "./desktop";
 import {
   WorkflowDialog,
   ModeChoice,
@@ -58,6 +67,8 @@ type Key = "tagger" | "fast" | "detail" | "anime" | "krea";
 type Page = "enhance" | "create" | "models" | "gallery";
 type Dialog =
   | Key
+  | "queue"
+  | "consent"
   | "replaceRef"
   | "runtime"
   | "settings"
@@ -74,6 +85,9 @@ type Model = {
   files: { file: string; size: number; sha256: string }[];
 };
 type Entry = {
+  previewVersion?: string;
+  areas?: import("./Regions").Area[];
+  guide?: Guide;
   refine?: boolean;
   origin?: string;
   tuning?: Tuning;
@@ -114,6 +128,8 @@ type RunStat = {
   started: number;
 };
 type Status = {
+  language: Language;
+  resources: Resources;
   runs: RunStat[];
   pro: boolean;
   compact: boolean;
@@ -146,6 +162,8 @@ type Status = {
   hints: LibraryHints;
 };
 type Job = {
+  queue?: QueueInfo;
+  report?: Report;
   withModel?: Key;
   files?: string[];
   state: string;
@@ -292,8 +310,8 @@ function asPNG(pic: Pic, white = false, crop?: number[]) {
 async function stage(pic: Pic, white = false, crop?: number[]) {
   return stageBlob(await asPNG(pic, white, crop));
 }
-async function stageBlob(body: Blob) {
-  const r = await fetch("/stage", {
+async function stageBlob(body: Blob, route = "/stage") {
+  const r = await fetch(route, {
     method: "POST",
     headers: { "X-Mica": token },
     body,
@@ -363,7 +381,8 @@ async function thumbnail(file: string, signal: AbortSignal) {
     previews.shift()?.();
   }
 }
-function Thumbnail({ file }: { file: string }) {
+const previewCache = new PreviewCache();
+function Thumbnail({ file, version }: { file: string; version?: string }) {
   const [url, set] = useState("");
   useEffect(() => {
     let off = false,
@@ -374,7 +393,10 @@ function Thumbnail({ file }: { file: string }) {
       if (entries[0].isIntersecting) {
         io.disconnect();
         try {
-          const blob = await thumbnail(file, controller.signal);
+          const key = file + "@" + version;
+          const cached = version ? previewCache.get(key) : undefined;
+          const blob = cached ?? (await thumbnail(file, controller.signal));
+          if (!off && !cached && version) previewCache.put(key, blob);
           if (!off) {
             src = URL.createObjectURL(blob);
             set(src);
@@ -389,7 +411,7 @@ function Thumbnail({ file }: { file: string }) {
       io.disconnect();
       if (src) URL.revokeObjectURL(src);
     };
-  }, [file]);
+  }, [file, version]);
   return <div id={file}>{url && <img src={url} />}</div>;
 }
 function useHoldOriginal(enabled: boolean) {
@@ -627,8 +649,94 @@ function sameSize(entry: Entry, w: number, h: number) {
 function profile(key: Engine, shape: number[]) {
   return key === "anime" && shape[0] === 512 ? "draft" : key;
 }
+function GalleryView({
+  entry,
+  close,
+  edit,
+  disabled,
+}: {
+  entry: Entry;
+  close: () => void;
+  edit: () => Promise<void>;
+  disabled: boolean;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [pic, set] = useState<Pic | null>(null);
+  const [error, fail] = useState(false);
+  const [opening, start] = useState(false);
+  useEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    let alive = true,
+      url = "";
+    output(entry.file)
+      .then((p) => {
+        if (!alive) URL.revokeObjectURL(p.src);
+        else {
+          url = p.src;
+          set(p);
+        }
+      })
+      .catch(() => fail(true));
+    return () => {
+      alive = false;
+      if (url) URL.revokeObjectURL(url);
+      el.close();
+    };
+  }, [entry.file]);
+  return (
+    <dialog
+      ref={ref}
+      className="modal artPreview"
+      aria-label="作品预览"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!opening) close();
+      }}
+    >
+      <button
+        className="close"
+        disabled={opening}
+        onClick={close}
+        aria-label="关闭预览"
+      >
+        <X />
+      </button>
+      <h2>作品预览</h2>
+      {pic ? (
+        <img src={pic.src} alt={entry.file} />
+      ) : (
+        <p>{error ? "作品无法读取" : "读取中…"}</p>
+      )}
+      {entry.draft && <p data-raw="true">{entry.draft}</p>}
+      <div className="maintRow">
+        <button className="bordered" disabled={opening} onClick={close}>
+          返回作品
+        </button>
+        <button
+          className="bordered"
+          disabled={disabled || !pic || opening}
+          onClick={async () => {
+            start(true);
+            try {
+              await edit();
+            } finally {
+              start(false);
+            }
+          }}
+        >
+          {entry.key === "anime" || entry.key === "krea"
+            ? "在新画布编辑"
+            : "打开增强"}
+        </button>
+      </div>
+    </dialog>
+  );
+}
 function App() {
-  const [page, go] = useState<Page>("enhance"),
+  const projects = useRef<ProjectControls>(null);
+  const [preview, view] = useState<Entry | null>(null);
+  const [page, go] = useState<Page>("create"),
     [dialog, show] = useState<Dialog>(null),
     [st, sync] = useState<Status | null>(null);
   const [modeOverride, setModeOverride] = useState<boolean | null>(null);
@@ -667,7 +775,7 @@ function App() {
     [art, setArt] = useState<Pic | null>(null);
   const [factor, scale] = useState(2),
     [mode, choose] = useState<"fast" | "detail">("fast"),
-    [model, setModel] = useState<"anime" | "krea">("anime"),
+    [model, setModel] = useState<"anime" | "krea">("krea"),
     [prompt, text] = useState(""),
     [shape, resize] = useState([768, 768]);
   const [edit, retouch] = useState<Pic | null>(null);
@@ -675,7 +783,12 @@ function App() {
   const [draftNoise, setDraftNoise] = useState<number | null>(null);
   const [tileMode, setTileMode] = useState(false);
   const [tileNoise, setTileNoise] = useState(0.22);
+  const [areas, setAreas] = useState<Area[]>([]);
+  const [guide, changeGuide] = useState<Guide>({}),
+    [allowAdapter, permit] = useState(false);
   function setRef(p: Pic | null) {
+    permit(false);
+    if (!p) changeGuide((g) => ({ checkpoint: g.checkpoint }));
     setTileMode(false);
     setDraftNoise(null);
     setReference(p);
@@ -746,10 +859,7 @@ function App() {
   }
   function fromEnhance() {
     if (model === "krea") {
-      setModel("anime");
-      setLayers([]);
-      seedSet(undefined);
-      backup(null);
+      switchModel("anime");
     }
     asReference(input);
     go("create");
@@ -843,15 +953,122 @@ function App() {
   const busy = job.state === "busy" || preparing,
     create = page === "create",
     key = create ? model : mode;
+  const info = job.queue ?? { paused: false, waiting: [], history: [] };
+  const editLocked =
+    preparing || (job.state === "busy" && job.action !== "run");
+  const queued = info.waiting.length;
+  const background = busy || !!queued;
+  useEffect(() => {
+    desktop?.postMessage(background ? "busy" : "idle");
+  }, [background]);
+  const revision = useRef(0),
+    expected = useRef("");
+  async function queueControl(op: string, id?: string) {
+    try {
+      const j = await call("queue", { op, id });
+      revision.current++;
+      setJob(j);
+      jobId.current = j.state === "busy" ? j.id : "";
+      if (op === "retry") msg("已加入重试队列");
+    } catch (e) {
+      err(e);
+      void poll();
+    }
+  }
   const canTile =
-    create &&
-    key === "anime" &&
+    model === "anime" &&
     !mask &&
     imageRef?.w === 512 &&
     imageRef.h === 512 &&
     shape[0] === shape[1] &&
     (shape[0] === 768 || shape[0] === 1024);
-  const refine = canTile && tileMode;
+  const refine = create && canTile && tileMode;
+  const activeGuide: Guide | undefined =
+    model !== "anime"
+      ? undefined
+      : imageRef && !(canTile && tileMode) && (guide.control || guide.adapter)
+        ? { ...guide, guideOnly: !!guide.guideOnly && !mask }
+        : guide.checkpoint
+          ? { checkpoint: guide.checkpoint }
+          : undefined;
+  const selectedGuide = create ? activeGuide : undefined;
+  const modelName =
+    model === "krea"
+      ? "krea"
+      : guide.checkpoint
+        ? "local:" + guide.checkpoint
+        : "anime";
+  function projectSlot(): Slot {
+    return {
+      recipe: {
+        ...currentRecipe(),
+        guide: activeGuide,
+        refine: !!(canTile && tileMode),
+        denoise: canTile && tileMode ? tileNoise : denoise,
+        tuning:
+          tunes[canTile && tileMode ? "tiles" : profile(model, shape)] || {},
+      },
+      photo: imageRef,
+      mask,
+      art,
+    };
+  }
+  function capture() {
+    return {
+      slot: projectSlot(),
+      shape,
+      seed,
+      layers,
+      tunes,
+      imageRef,
+      mask,
+      art,
+      denoise,
+      tileNoise,
+      tileMode,
+      draftNoise,
+      guide,
+      areas,
+      negative,
+    };
+  }
+  const sessions = useRef(new Map<string, ReturnType<typeof capture>>());
+  function switchModel(next: string) {
+    if (modelName === next) return;
+    sessions.current.set(modelName, capture());
+    const d = sessions.current.get(next);
+    sessions.current.delete(next);
+
+    const isKrea = next === "krea";
+    setModel(isKrea ? "krea" : "anime");
+    setRef(d?.imageRef || null);
+    setMask(d?.mask || null);
+    setArt(d?.art || null);
+    changeGuide(
+      d?.guide ||
+        (next.startsWith("local:") ? { checkpoint: next.slice(6) } : {}),
+    );
+    resize(d?.shape || (isKrea && shape[0] === 512 ? [768, 768] : shape));
+    setAreas(d?.areas || []);
+    seedSet(d?.seed);
+    setTunes((prev) => ({
+      ...prev,
+      anime: d?.tunes.anime || {},
+      draft: d?.tunes.draft || {},
+      tiles: d?.tunes.tiles || {},
+      krea: d?.tunes.krea || {},
+    }));
+    setLayers(d?.layers || []);
+    noise(d?.denoise ?? 0.55);
+    neg(d?.negative ?? "low quality, blurry, watermark, text");
+    setTileMode(d?.tileMode || false);
+    setTileNoise(d?.tileNoise ?? 0.22);
+    setDraftNoise(d?.draftNoise ?? null);
+
+    backup(null);
+    remember(null);
+    expected.current = "";
+  }
   const currentNoise = refine ? tileNoise : denoise;
   const slot = refine ? "tiles" : profile(key, shape);
   const tuning = key === "fast" && factor === 4 ? {} : tunes[slot] || {};
@@ -862,6 +1079,8 @@ function App() {
   function currentRecipe(): Recipe {
     return {
       key: model,
+      guide: activeGuide,
+      areas: model === "anime" && !(canTile && tileMode) ? areas : undefined,
       draft: prompt,
       style: look,
       lighting: light,
@@ -877,6 +1096,7 @@ function App() {
   function fingerprint(r: Recipe) {
     return JSON.stringify([
       r.key,
+      r.areas || [],
       r.draft,
       r.style,
       r.lighting,
@@ -889,8 +1109,17 @@ function App() {
       r.tuning,
     ]);
   }
-  function setRecipe(r: Recipe) {
+  function setRecipe(r: Recipe, opening = false) {
+    const target = r.guide?.checkpoint ? "local:" + r.guide.checkpoint : r.key;
+    if (!opening && target !== modelName) {
+      sessions.current.set(modelName, capture());
+      sessions.current.delete(target);
+    }
+    setAreas(r.areas || []);
     setModel(r.key);
+    changeGuide(r.guide || {});
+    permit(false);
+
     text(r.draft);
     select(r.style);
     lighting(r.lighting);
@@ -903,6 +1132,16 @@ function App() {
   }
   function applyRecipe(r: Recipe) {
     if (busy) return;
+    const destination = r.guide?.checkpoint
+      ? "local:" + r.guide.checkpoint
+      : r.key;
+    const prior = sessions.current.get(destination);
+    if (
+      destination !== modelName &&
+      (prior?.imageRef || prior?.art) &&
+      !window.confirm(tr("套用配方会替换目标模型的参考图和选区，继续吗？"))
+    )
+      return;
     remember({
       recipe: currentRecipe(),
       tunes,
@@ -965,6 +1204,8 @@ function App() {
         if (masked && mask) images.push(mask.blob);
       }
       setFlow({
+        areas: create && model === "anime" && !refine ? areas : undefined,
+        guide: selectedGuide,
         key,
         title: st.packs[key].title,
         compact: st.compact,
@@ -990,13 +1231,14 @@ function App() {
     }
   }
   const hw = st?.hardware,
-    ready = st?.runtime && st.packs[key].ready;
+    ready = st?.runtime && (!!selectedGuide?.checkpoint || st.packs[key].ready);
   const optional =
     dialog === "runtime" &&
     st &&
     !st.runtime &&
     (page === "enhance" || create) &&
     key !== "krea" &&
+    !selectedGuide?.checkpoint &&
     !st.packs[key].ready
       ? st.packs[key]
       : null;
@@ -1015,12 +1257,47 @@ function App() {
     msg(e instanceof Error ? e.message : "连接异常");
   }
   const initialHardware = useRef(true);
+  const updateId = useRef(0);
+  async function refreshActivity() {
+    const id = ++updateId.current;
+    try {
+      const a = await call("activity");
+      if (id === updateId.current)
+        sync((old) =>
+          old
+            ? {
+                ...old,
+                gallery: a.gallery,
+                runs: a.runs,
+                hardware: { ...old.hardware, disk: a.disk },
+              }
+            : old,
+        );
+    } catch (e) {
+      err(e);
+    }
+  }
+  async function refreshModels() {
+    const before = st?.resources?.checkpoint || [];
+    const data = await refresh();
+    if (!data) return;
+    const after: string[] = data.resources?.checkpoint || [];
+    const added = after.filter((n) => !before.includes(n));
+    msg(
+      added.length === 1
+        ? "已添加 · " + added[0]
+        : "已刷新 · 本地 SDXL " + after.length + " 个",
+    );
+  }
   async function refresh() {
     try {
+      const id = ++updateId.current;
       const data = await call("state");
+      if (id !== updateId.current && st) return;
       if (initialHardware.current) {
         initialHardware.current = false;
         if (
+          model === "anime" &&
           data.compact &&
           !data.pro &&
           !data.gallery.length &&
@@ -1028,8 +1305,10 @@ function App() {
         )
           resize((old) => (old.join("x") === "768x768" ? [512, 512] : old));
       }
+      language(data.language);
       sync(data);
       theme(data.dark);
+      return data;
     } catch (e) {
       err(e);
     }
@@ -1037,8 +1316,14 @@ function App() {
   async function folder(folder: string) {
     try {
       await call("folder", { folder });
+      if (folder === "checkpoints")
+        msg("放入可信的 SDXL .safetensors 底模，然后点刷新");
     } catch {
-      msg("文件夹位于 data/" + (folder === "loras" ? "models/loras" : folder));
+      msg(
+        folder === "checkpoints"
+          ? "将 SDXL .safetensors 放进 data/models/checkpoints，返回后点刷新"
+          : "文件夹位于 data/" + (folder === "loras" ? "models/loras" : folder),
+      );
     }
   }
   const polling = useRef(false);
@@ -1046,17 +1331,37 @@ function App() {
     if (polling.current) return;
     polling.current = true;
     try {
+      const before = revision.current;
       const j: Job = await call("job");
+      if (before !== revision.current) return;
+      if (
+        j.queue?.history[0]?.id !== job.queue?.history[0]?.id &&
+        j.state === "busy"
+      )
+        void refreshActivity();
       if (j.state === "busy") {
         jobId.current = j.id!;
         setJob(j);
         return;
       }
-      if (!j.id || j.id !== jobId.current) return;
+      if (!j.id || !jobId.current) {
+        setJob((old) =>
+          JSON.stringify(old.queue) === JSON.stringify(j.queue)
+            ? old
+            : { ...old, queue: j.queue },
+        );
+        return;
+      }
       jobId.current = "";
-      await refresh();
-      if (j.file || j.files?.length) {
+      if (j.action === "run") await refreshActivity();
+      else await refresh();
+      if (before !== revision.current) return;
+      if ((j.file || j.files?.length) && j.id === expected.current) {
         const pic = await output(j.file || j.files![0]);
+        if (before !== revision.current) {
+          URL.revokeObjectURL(pic.src);
+          return;
+        }
         if (j.key === "fast" || j.key === "detail") {
           if (resultName.current === active.current) {
             setResult(pic);
@@ -1085,11 +1390,27 @@ function App() {
     poll();
   }, []);
   useEffect(() => {
-    if (busy && !preparing) {
-      let id = setInterval(poll, 750);
-      return () => clearInterval(id);
+    if ((busy || dialog === "queue" || queued > 0) && !preparing) {
+      let id = 0;
+      const reset = () => {
+        window.clearInterval(id);
+        id = window.setInterval(
+          poll,
+          document.hidden ? 3500 : busy ? 750 : 2200,
+        );
+      };
+      const wake = () => {
+        reset();
+        if (!document.hidden) void poll();
+      };
+      reset();
+      document.addEventListener("visibilitychange", wake);
+      return () => {
+        window.clearInterval(id);
+        document.removeEventListener("visibilitychange", wake);
+      };
     }
-  }, [busy, preparing, input.src]);
+  }, [busy, preparing, input.src, dialog, queued]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -1101,10 +1422,14 @@ function App() {
     return () => window.removeEventListener("keydown", esc);
   }, [pendingWords]);
   async function start(data: Record<string, unknown>) {
-    if (busy) return;
+    if (data.action === "run" ? editLocked : busy) return;
     try {
       const j = await call("start", data);
-      jobId.current = j.id;
+      revision.current++;
+      expected.current = j.accepted;
+      if (j.accepted !== j.id)
+        msg("已加入队列 · 等待 " + j.queue.waiting.length + " 项");
+      jobId.current = j.state === "busy" ? j.id : "";
       setJob(j);
       show(null);
       return true;
@@ -1116,10 +1441,17 @@ function App() {
     if (!st) return show("offline");
     if (!st.runtime) {
       refresh();
-      bundle(key !== "krea" && !st.packs[key].ready);
+      bundle(
+        !selectedGuide?.checkpoint && key !== "krea" && !st.packs[key].ready,
+      );
       return show("runtime");
     }
-    if (!st.packs[key].ready) return setup(key);
+    if (!selectedGuide?.checkpoint && !st.packs[key].ready) return setup(key);
+    if (
+      selectedGuide?.adapter &&
+      (!selectedGuide.vision || !allowAdapter || !st.resources.plugin)
+    )
+      return msg("请在高级选项中检查 IP-Adapter 插件与视觉编码器，并确认信任");
     if (create && !prompt.trim()) return msg("先写一段画面描述");
     if (create && combined.length > 2400)
       return msg("合并后超过 2400 字，请删减描述");
@@ -1141,6 +1473,9 @@ function App() {
       }
       sent = !!(await start({
         action: "run",
+        areas: create && model === "anime" && !refine ? areas : undefined,
+        guide: selectedGuide,
+        allowAdapter: !!selectedGuide?.adapter && allowAdapter,
         key,
         scale: factor,
         shape,
@@ -1159,6 +1494,7 @@ function App() {
         staged: ids,
         mask: maskId,
       }));
+      if (sent && selectedGuide?.adapter) permit(false);
     } catch (e) {
       err(e);
     } finally {
@@ -1170,12 +1506,14 @@ function App() {
     }
   }
   async function load(files?: FileList | null) {
-    if (!files?.length || busy) return;
+    if (!files?.length || editLocked) return;
     const all = Array.from(files);
     if (all.length > (create ? 1 : 12))
       return msg(create ? "参考图一次只选一张" : "每批最多 12 张");
     if (create && model === "krea")
-      return msg("Krea 只支持文生图，可用「从图提词」");
+      return msg(
+        "参考图请先切换到光辉 XL 或本地 SDXL。只想提词可点「从图提词」。",
+      );
     const list: Pic[] = [],
       urls: string[] = [];
     try {
@@ -1199,6 +1537,10 @@ function App() {
         list.push(p);
       }
       if (create) {
+        if (mask && !window.confirm(tr("替换参考图会清除当前选区，继续吗？"))) {
+          urls.forEach((u) => URL.revokeObjectURL(u));
+          return;
+        }
         asReference(list[0]);
       } else {
         resetResults();
@@ -1219,6 +1561,8 @@ function App() {
     const paste = (e: ClipboardEvent) => {
       if (
         !pair &&
+        !preview &&
+        !document.querySelector("dialog[open]") &&
         !panel &&
         !edit &&
         !book &&
@@ -1231,8 +1575,45 @@ function App() {
         load(e.clipboardData.files);
       }
     };
+    const shortcuts = (e: KeyboardEvent) => {
+      if (
+        (!e.ctrlKey && !e.metaKey) ||
+        preview ||
+        document.querySelector("dialog[open]") ||
+        e.altKey ||
+        e.shiftKey ||
+        e.isComposing ||
+        e.repeat ||
+        closed ||
+        pair ||
+        panel ||
+        edit ||
+        book ||
+        flow ||
+        dialog ||
+        (!create && page !== "enhance")
+      )
+        return;
+      if (e.code === "KeyO") {
+        e.preventDefault();
+        pick();
+      } else if (e.code === "KeyS") {
+        e.preventDefault();
+        if (create) projects.current?.save();
+        else if (current || input.local) save(current || input);
+        else msg("暂时没有可导出的图片");
+      } else if (e.code === "KeyE") {
+        e.preventDefault();
+        if (current || (!create && input.local)) save(current || input);
+        else msg("暂时没有可导出的图片");
+      }
+    };
+    window.addEventListener("keydown", shortcuts);
     window.addEventListener("paste", paste);
-    return () => window.removeEventListener("paste", paste);
+    return () => {
+      window.removeEventListener("keydown", shortcuts);
+      window.removeEventListener("paste", paste);
+    };
   });
   useEffect(() => {
     const used = [
@@ -1241,13 +1622,17 @@ function App() {
       art?.src,
       imageRef?.src,
       ...series.map((x) => x.src),
+      ...Array.from(sessions.current.values()).flatMap((d) => [
+        d.imageRef?.src,
+        d.art?.src,
+      ]),
     ].filter((x): x is string => !!x && x.startsWith("blob:"));
     for (const src of previous.current)
       if (!used.includes(src)) URL.revokeObjectURL(src);
     previous.current = used;
-  }, [input, result, art, imageRef, series]);
+  }, [input, result, art, imageRef, series, modelName]);
   function pick() {
-    if (!busy) file.current?.click();
+    if (!editLocked) file.current?.click();
   }
   function setup(k: Key | "runtime") {
     if (!st) return show("offline");
@@ -1299,7 +1684,15 @@ function App() {
             original = null;
           }
         }
+        if (!(await projects.current?.flush(true))) {
+          URL.revokeObjectURL(pic.src);
+          if (original) URL.revokeObjectURL(original.src);
+          return;
+        }
+        expected.current = "";
         setArt(pic);
+        remember(null);
+        setAreas(h.areas || []);
         setModel(h.key);
         text(h.draft ?? h.prompt ?? "");
         select(h.style ?? -1);
@@ -1329,6 +1722,11 @@ function App() {
         setTunes((prev) => ({ ...prev, [previousSlot]: h.tuning || {} }));
         seedSet(h.seed);
         setRef(original);
+        changeGuide(
+          original ? h.guide || {} : { checkpoint: h.guide?.checkpoint },
+        );
+
+        sessions.current.clear();
         setTileMode(!!original && !!h.refine);
         go("create");
       } else {
@@ -1435,7 +1833,11 @@ function App() {
             取消
           </button>
         ) : (
-          <button onClick={() => setJob({ state: "idle", label: "" })}>
+          <button
+            onClick={() =>
+              setJob({ state: "idle", label: "", queue: job.queue })
+            }
+          >
             <X />
           </button>
         )}
@@ -1509,7 +1911,8 @@ function App() {
               key={id}
               onClick={() => {
                 go(id);
-                if (id === "models" || id === "gallery") refresh();
+                if (id === "models") refresh();
+                else if (id === "gallery" && st) refreshActivity();
               }}
               className={id === page ? "active" : ""}
             >
@@ -1520,6 +1923,17 @@ function App() {
         </nav>
         <div className="tools">
           <button
+            className="queueButton"
+            title="任务队列"
+            onClick={() => {
+              show("queue");
+              void poll();
+            }}
+          >
+            <ListOrdered />
+            {info.paused ? "暂停" : queued || ""}
+          </button>
+          <button
             className="device"
             onClick={() => {
               refresh();
@@ -1527,7 +1941,7 @@ function App() {
             }}
           >
             <em />
-            {name || "本地工作室"}
+            {name || (desktop ? "桌面工作室" : "本地工作室")}
           </button>
           <button
             title={dark ? "切换浅色" : "切换深色"}
@@ -1552,6 +1966,78 @@ function App() {
           </button>
         </div>
       </header>
+      <Projects
+        visible={create}
+        controls={projects}
+        models={Array.from(sessions.current.values(), (d) => d.slot)}
+        blocked={busy}
+        call={call}
+        output={output}
+        message={msg}
+        {...projectSlot()}
+        upload={async (photo) =>
+          stageBlob(await asPNG(photo), "/project-image")
+        }
+        load={async (id) => {
+          const url = URL.createObjectURL(
+            await (await api("project-image/" + id)).blob(),
+          );
+          try {
+            return await picture(url, "工程参考图");
+          } catch (e) {
+            URL.revokeObjectURL(url);
+            throw e;
+          }
+        }}
+        apply={({ recipe: r, photo, mask, art, models }) => {
+          sessions.current.clear();
+          expected.current = "";
+          for (const slot of models) {
+            const q = slot.recipe;
+            const id = q.guide?.checkpoint
+              ? "local:" + q.guide.checkpoint
+              : q.key;
+            sessions.current.set(id, {
+              slot,
+              shape: q.shape,
+              seed: q.seed,
+              layers: q.layers,
+              tunes: {
+                [q.refine ? "tiles" : profile(q.key, q.shape)]: q.tuning,
+              },
+              imageRef: slot.photo,
+              mask: slot.mask,
+              art: slot.art,
+              denoise: q.refine ? 0.25 : q.denoise,
+              tileNoise: q.refine ? q.denoise : 0.22,
+              tileMode: q.refine,
+              draftNoise: null,
+              guide: q.guide || {},
+              areas: q.areas || [],
+              negative: q.negative,
+            });
+          }
+          setRef(photo);
+          setRecipe(r, true);
+          setMask(mask);
+          setArt(art);
+          noise(r.refine ? 0.25 : r.denoise);
+          setTileNoise(r.refine ? r.denoise : 0.22);
+          const profileKey = r.refine ? "tiles" : profile(r.key, r.shape);
+          setTunes((old) => ({
+            ...old,
+            anime: {},
+            draft: {},
+            tiles: {},
+            krea: {},
+            [profileKey]: r.tuning,
+          }));
+          remember(null);
+
+          popup(null);
+          stageWords(null);
+        }}
+      />
       {page === "enhance" || create ? (
         <main>
           <section
@@ -1608,6 +2094,7 @@ function App() {
                 )}
                 <button
                   className="bordered"
+                  title="导出 PNG (Ctrl+E)"
                   disabled={!current && (create || !input.local)}
                   onClick={() => save(current || input)}
                 >
@@ -1767,13 +2254,13 @@ function App() {
             {drag && <div className="drop">松开导入图片</div>}
           </section>
           <aside>
-            <fieldset className="options" disabled={busy}>
+            <fieldset className="options" disabled={editLocked}>
               {!create ? (
                 <>
                   {taskHeading}
                   <label>
                     增强模式
-                    <button disabled={busy} onClick={pick}>
+                    <button disabled={editLocked} onClick={pick}>
                       <Images />
                       批量导入
                     </button>
@@ -1783,7 +2270,7 @@ function App() {
                       className={"choice " + (mode === m ? "selected" : "")}
                       key={m}
                       onClick={() => adjust(m)}
-                      disabled={busy}
+                      disabled={editLocked}
                     >
                       <div className="sym">{i ? <Sparkles /> : <Zap />}</div>
                       <div>
@@ -1800,7 +2287,7 @@ function App() {
                     {[1.5, 2, 4].map((n) => (
                       <button
                         key={n}
-                        disabled={busy || (mode === "detail" && n === 4)}
+                        disabled={editLocked || (mode === "detail" && n === 4)}
                         className={factor === n ? "selected" : ""}
                         onClick={() => {
                           scale(n);
@@ -1870,7 +2357,7 @@ function App() {
                   {(input !== example || !sample) && (
                     <button
                       className="tiny"
-                      disabled={busy}
+                      disabled={editLocked}
                       onClick={() => {
                         resetGroup();
                         setInput(example);
@@ -1886,6 +2373,82 @@ function App() {
               ) : (
                 <>
                   {taskHeading}
+                  <div className="modelPicker">
+                    <div>
+                      <label htmlFor="drawing-model">模型</label>
+                      <div className="modelActions">
+                        <button
+                          className="tiny"
+                          onClick={() => folder("checkpoints")}
+                          title="打开底模文件夹，放入 SDXL .safetensors 后刷新"
+                        >
+                          <FolderOpen />
+                          添加模型
+                        </button>
+                        <button
+                          className="tiny"
+                          title="刷新 data/models/checkpoints"
+                          onClick={refreshModels}
+                        >
+                          <RefreshCw />
+                          刷新
+                        </button>
+                      </div>
+                    </div>
+                    <select
+                      id="drawing-model"
+                      title={guide.checkpoint || undefined}
+                      aria-label="绘画模型"
+                      value={modelName}
+                      onChange={(e) => switchModel(e.target.value)}
+                      disabled={editLocked}
+                    >
+                      <option value="krea">Krea 2 Turbo · NVFP4 量化版</option>
+                      <option value="anime">Illustrious XL · 光辉</option>
+                      {guide.checkpoint &&
+                        !st?.resources?.checkpoint.includes(
+                          guide.checkpoint,
+                        ) && (
+                          <option value={"local:" + guide.checkpoint}>
+                            缺失 · {guide.checkpoint}
+                          </option>
+                        )}
+                      {!!st?.resources?.checkpoint?.length && (
+                        <optgroup label="本地 SDXL">
+                          {st.resources.checkpoint.map((n) => (
+                            <option value={"local:" + n} key={n}>
+                              {n}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                    <div>
+                      <small>
+                        {model === "krea"
+                          ? "文生图 · 8 步默认 · 13.17 GB"
+                          : guide.checkpoint
+                            ? "自备 SDXL · 仅加载可信文件"
+                            : "文生图 · 图生图 · 重绘"}
+                      </small>
+                      {st && !guide.checkpoint && (
+                        <button className="tiny" onClick={() => setup(model)}>
+                          {st.packs[model].ready ? "已就绪" : "安装详情"}
+                        </button>
+                      )}
+                    </div>
+                    {model === "krea" && (
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          aria-label="本次允许实验模型"
+                          checked={testing}
+                          onChange={(e) => optIn(e.target.checked)}
+                        />
+                        确认使用 NVFP4 · 8 GB 显存未实测
+                      </label>
+                    )}
+                  </div>
                   <div className="quick writeTools">
                     <button className="bordered" onClick={() => popup("words")}>
                       中文选词
@@ -2023,6 +2586,11 @@ function App() {
                     aria-label="图片尺寸"
                     onChange={(e) => {
                       const target = e.target.value;
+                      if (
+                        mask &&
+                        !window.confirm(tr("更改尺寸会清除当前选区，继续吗？"))
+                      )
+                        return;
                       if (!["768×768", "1024×1024"].includes(target)) {
                         setDraftNoise(null);
                         setTileMode(false);
@@ -2090,7 +2658,10 @@ function App() {
                           {mask && (
                             <button
                               className="tiny"
-                              onClick={() => setMask(null)}
+                              onClick={() => {
+                                if (window.confirm(tr("确定清除当前选区？")))
+                                  setMask(null);
+                              }}
                             >
                               取消选区
                             </button>
@@ -2099,7 +2670,15 @@ function App() {
                             className="tiny"
                             title="移除参考图"
                             aria-label="移除参考图"
-                            onClick={() => setRef(null)}
+                            onClick={() => {
+                              if (
+                                !mask ||
+                                window.confirm(
+                                  tr("移除参考图会清除当前选区，继续吗？"),
+                                )
+                              )
+                                setRef(null);
+                            }}
                           >
                             <X />
                           </button>
@@ -2126,43 +2705,15 @@ function App() {
                       <SlidersHorizontal size={16} />
                       高级选项
                       <small>
-                        {model === "anime" ? "光辉 XL" : "Krea 2 Turbo"}
+                        {model === "anime"
+                          ? activeGuide?.checkpoint
+                            ? "自选 SDXL"
+                            : "光辉 XL"
+                          : "Krea 2 Turbo"}
                         {layers.length ? " · " + layers.length + " LoRA" : ""}
                       </small>
                       <ChevronDown size={15} />
                     </summary>
-                    <label>绘画模型</label>
-                    <select
-                      value={model}
-                      onChange={(e) => {
-                        if (shape[0] === 512) resize([768, 768]);
-                        setModel(e.target.value as "anime" | "krea");
-                        setLayers([]);
-                        backup(null);
-                        setRef(null);
-                        setArt(null);
-                        seedSet(undefined);
-                      }}
-                      disabled={busy}
-                    >
-                      <option value="anime">Illustrious XL · 动漫</option>
-                      <option value="krea">Krea 2 Turbo · NVFP4 量化版</option>
-                    </select>
-                    {model === "krea" && (
-                      <div className="caution">
-                        仅一个主模型，量化后 7.67 GB。加上文本编码器和 VAE 共
-                        13.17 GB。8 GB 显存建议先用光辉。
-                        <label className="check">
-                          <input
-                            type="checkbox"
-                            checked={testing}
-                            onChange={(e) => optIn(e.target.checked)}
-                          />{" "}
-                          本次允许实验模型
-                        </label>
-                      </div>
-                    )}
-
                     {model === "anime" && (
                       <>
                         {imageRef && (
@@ -2182,8 +2733,39 @@ function App() {
                                 (refine ? setTileNoise : noise)(+e.target.value)
                               }
                             />
-                            <small>越低越接近参考图</small>
+                            <small>
+                              {selectedGuide?.guideOnly
+                                ? "仅参考时不使用重绘强度"
+                                : "越低越接近参考图"}
+                            </small>
                           </>
+                        )}
+                        {st?.resources && (
+                          <Guidance
+                            pin={() => {
+                              const n =
+                                seed ??
+                                crypto.getRandomValues(new Uint32Array(1))[0];
+                              seedSet(n);
+                              msg("人物参考已固定种子 " + n);
+                            }}
+                            files={st.resources}
+                            guide={guide}
+                            change={changeGuide}
+                            reference={!!imageRef}
+                            masked={!!mask}
+                            refine={refine}
+                            allow={allowAdapter}
+                            permit={permit}
+                            refresh={refresh}
+                          />
+                        )}
+                        {!refine && (
+                          <Regions
+                            areas={areas}
+                            change={setAreas}
+                            shape={shape}
+                          />
                         )}
                         <label>负面提示词</label>
                         <textarea
@@ -2231,11 +2813,6 @@ function App() {
                       krea={model === "krea"}
                     />
                   </details>
-                  {model === "krea" && !testing && (
-                    <p className="caution">
-                      请在高级选项里确认试用 Krea，或切换为光辉。
-                    </p>
-                  )}
                 </>
               )}
             </fieldset>
@@ -2244,11 +2821,17 @@ function App() {
               <button
                 className="primary"
                 disabled={
-                  busy || limit || (create && model === "krea" && !testing)
+                  editLocked || (busy && !ready) || queued >= 12 || limit
                 }
-                onClick={!busy && !ready && !create && sample ? pick : run}
+                onClick={
+                  create && model === "krea" && !testing
+                    ? () => show("consent")
+                    : !busy && !ready && !create && sample
+                      ? pick
+                      : run
+                }
               >
-                {busy ? (
+                {editLocked ? (
                   <LoaderCircle className="spin" />
                 ) : !ready && !create && sample ? (
                   <ImagePlus />
@@ -2257,29 +2840,33 @@ function App() {
                 ) : (
                   <CloudDownload />
                 )}
-                {busy
+                {editLocked
                   ? "正在处理"
-                  : !ready && !create && sample
-                    ? "打开自己的图片"
-                    : ready
-                      ? !create && many
-                        ? "批量增强 · " + pics.length + " 张"
-                        : create && mask
-                          ? "重绘选区"
-                          : refine
-                            ? "开始分块精修"
-                            : create && draftNoise !== null
-                              ? "开始精修"
-                              : "开始" + title
-                      : !st?.runtime
-                        ? "准备本地" + (create ? "创作" : "增强")
-                        : st.plans[key].problem
-                          ? "查看安装问题"
-                          : st.plans[key].resume
-                            ? st.plans[key].download
-                              ? "继续下载 · " + fmt(st.plans[key].download)
-                              : "继续校验"
-                            : "下载模型 · " + size(st.packs[key])}
+                  : create && model === "krea" && !testing
+                    ? "确认使用 Krea"
+                    : (busy || info.paused) && ready
+                      ? "加入队列" + (info.paused ? " · 已暂停" : "")
+                      : !ready && !create && sample
+                        ? "打开自己的图片"
+                        : ready
+                          ? !create && many
+                            ? "批量增强 · " + pics.length + " 张"
+                            : create && mask
+                              ? "重绘选区"
+                              : refine
+                                ? "开始分块精修"
+                                : create && draftNoise !== null
+                                  ? "开始精修"
+                                  : "开始" + title
+                          : !st?.runtime
+                            ? "准备本地" + (create ? "创作" : "增强")
+                            : st.plans[key].problem
+                              ? "查看安装问题"
+                              : st.plans[key].resume
+                                ? st.plans[key].download
+                                  ? "继续下载 · " + fmt(st.plans[key].download)
+                                  : "继续校验"
+                                : "下载模型 · " + size(st.packs[key])}
               </button>
               {!busy && !ready && !create && sample ? (
                 <button className="tiny sampleInstall" onClick={run}>
@@ -2315,6 +2902,22 @@ function App() {
             {notice}
             {page === "models" ? (
               <>
+                {st && hw && (
+                  <Maintenance<Key>
+                    packs={st.packs}
+                    busy={busy}
+                    job={job}
+                    start={start}
+                    setup={setup}
+                    device={[
+                      hw.gpu || "未识别显卡",
+                      "显存 " + gib(hw.vram),
+                      "内存 " + gib(hw.ram),
+                      "磁盘可用 " + gib(hw.disk),
+                      st.compact ? "省显存模式" : "标准模式",
+                    ].join(" · ")}
+                  />
+                )}
                 <p>
                   逐项安装，下载前可查看完整文件清单。文件通过 SHA-256
                   校验后才会加载。
@@ -2334,35 +2937,38 @@ function App() {
                   </button>
                 </article>
                 {st &&
-                  Object.entries(st.packs).map(([k, m]) => (
-                    <article key={k}>
-                      <div className="sym">
-                        <Layers />
-                      </div>
-                      <div>
-                        <h3>
-                          {m.title} {k === "krea" && <small>实验</small>}
-                        </h3>
-                        <p>
-                          {m.precision} · {desc[k as Key]}
-                        </p>
-                      </div>
-                      <small>{installSize(k as Key, size(m))}</small>
-                      <button
-                        className="bordered"
-                        onClick={() => setup(k as Key)}
-                      >
-                        {installStatus(k as Key, m.ready, "详情")}
-                        <ChevronRight />
-                      </button>
-                    </article>
-                  ))}
+                  Object.entries(st.packs)
+                    .sort(
+                      ([a], [b]) => Number(b === "krea") - Number(a === "krea"),
+                    )
+                    .map(([k, m]) => (
+                      <article key={k}>
+                        <div className="sym">
+                          <Layers />
+                        </div>
+                        <div>
+                          <h3>
+                            {m.title} {k === "krea" && <small>实验</small>}
+                          </h3>
+                          <p>
+                            {m.precision} · {desc[k as Key]}
+                          </p>
+                        </div>
+                        <small>{installSize(k as Key, size(m))}</small>
+                        <button
+                          className="bordered"
+                          onClick={() => setup(k as Key)}
+                        >
+                          {installStatus(k as Key, m.ready, "详情")}
+                          <ChevronRight />
+                        </button>
+                      </article>
+                    ))}
               </>
             ) : (
               <>
                 <p>
-                  在这里查看最近 250
-                  张作品。点击图片继续编辑，文件夹内保留全部原始输出。
+                  在这里查看最近 250 张作品。点击图片预览，选择编辑会另开画布。
                 </p>
                 {!!st?.gallery.length && (
                   <div className="row gallerytools">
@@ -2396,8 +3002,12 @@ function App() {
                     {!visible?.length && <p>没有符合条件的作品</p>}
                     {visible?.map((h) => (
                       <div key={h.file}>
-                        <button disabled={busy} onClick={() => restore(h)}>
-                          <Thumbnail file={h.file} />
+                        <button title="预览作品" onClick={() => view(h)}>
+                          <Thumbnail
+                            key={h.previewVersion}
+                            file={h.file}
+                            version={h.previewVersion}
+                          />
                         </button>
                         <div className="flex justify-between items-center">
                           <span
@@ -2460,6 +3070,17 @@ function App() {
             )}
           </div>
         </section>
+      )}
+      {preview && (
+        <GalleryView
+          entry={preview}
+          close={() => view(null)}
+          disabled={busy}
+          edit={async () => {
+            await restore(preview);
+            view(null);
+          }}
+        />
       )}
       {pair && (
         <Pick
@@ -2611,13 +3232,41 @@ function App() {
             >
               <X />
             </button>
-            {dialog === "replaceRef" ? (
+            {dialog === "consent" ? (
+              <>
+                <h2>使用 Krea 2 Turbo 量化版？</h2>
+                <p>
+                  NVFP4 模型仅支持文生图。8 GB
+                  显存尚未实测，显存不足可能导致生成失败。仅在本窗口记住选择，确认后不会自动下载或生图。
+                </p>
+                <button
+                  className="primary"
+                  onClick={() => {
+                    optIn(true);
+                    show(null);
+                  }}
+                >
+                  本窗口确认使用
+                </button>
+                <button className="tiny" onClick={() => show(null)}>
+                  取消
+                </button>
+              </>
+            ) : dialog === "queue" ? (
+              <QueuePanel
+                info={info}
+                titles={st?.packs || {}}
+                active={job.state === "busy" ? job.label : undefined}
+                control={queueControl}
+                cancel={() => call("cancel", { id: job.id }).catch(err)}
+              />
+            ) : dialog === "replaceRef" ? (
               <>
                 <h2>用当前图片作参考？</h2>
                 <p>
                   原有描述会保留。
                   {model === "krea"
-                    ? "这会切换到支持参考图的光辉 XL，清空已选的 LoRA 和种子。"
+                    ? "这会切换到光辉 XL，并替换它原有的参考图和选区。Krea 的设置会保留。"
                     : "这会替换创作页的参考图并清除原选区。"}
                   已保存的作品不受影响。
                 </p>
@@ -2637,7 +3286,8 @@ function App() {
                 </p>
                 <h3>体验对比</h3>
                 <p>
-                  「夏夜花火」左侧为输入图，右侧为 Real-ESRGAN 两倍超分结果。放大画布后仍可拖动中线对比。
+                  「夏夜花火」左侧为输入图，右侧为 Real-ESRGAN
+                  两倍超分结果。放大画布后仍可拖动中线对比。
                 </p>
                 <h3>局部取用</h3>
                 <p>
@@ -2656,7 +3306,7 @@ function App() {
                 </p>
                 <h3>04　开始创作</h3>
                 <p>
-                  截图可在「从图提词」中框选画面。选择画风时可以保留自己写的描述。在高级选项里切换模型。若使用
+                  截图可在「从图提词」中框选画面。选择画风时可以保留自己写的描述。在创作页顶部切换模型。若使用
                   LoRA，请把适配当前模型的 .safetensors 放入 LoRA 目录并刷新。
                 </p>
                 <h3>05　试画与局部重绘</h3>
@@ -2687,13 +3337,43 @@ function App() {
             ) : dialog === "settings" ? (
               <>
                 <h2>设置</h2>
+                <label className="langLabel">
+                  Language · 语言 · 言語
+                  <select
+                    aria-label="Language"
+                    value={st?.language || "zh-CN"}
+                    onChange={async (e) => {
+                      const id = e.target.value as Language;
+                      try {
+                        await call("language", { language: id });
+                        language(id);
+                        sync((old) => (old ? { ...old, language: id } : old));
+                      } catch (error) {
+                        err(error);
+                      }
+                    }}
+                  >
+                    <option value="zh-CN">简体中文</option>
+                    <option value="en">English</option>
+                    <option value="ja">日本語</option>
+                  </select>
+                </label>
                 <ModeChoice
                   pro={professional}
                   busy={switching || !st}
                   change={changeMode}
                 />
                 <h3>本机信息</h3>
-                <p>ImageFusion Studio　1.0.2 · Windows x64</p>
+                <p>
+                  ImageFusion Studio　2.0.1 ·{" "}
+                  {desktop ? "桌面版 · WebView2" : "浏览器模式"}
+                </p>
+                {desktop && (
+                  <p>
+                    Ctrl + O 打开图片，创作页 Ctrl + S 保存工程，Ctrl + E
+                    导出当前结果。任务进行时关闭窗口会最小化，停止任务并退出请用下方的「退出工作室」。
+                  </p>
+                )}
                 <section className="spec">
                   {[
                     ["独立显卡", hw?.gpu || "未检测到 NVIDIA"],
@@ -2824,17 +3504,24 @@ function App() {
               <>
                 <h2>退出工作室？</h2>
                 <p>
-                  {busy
-                    ? "将停止当前任务，未完成的下载可以稍后继续。"
+                  {background
+                    ? "将停止当前任务并清空等待队列。未完成的下载可以稍后继续。"
                     : "将停止本地服务，已保存的图片不会丢失。"}
                 </p>
                 <button
                   className="primary"
                   onClick={() =>
-                    call("quit", {})
-                      .then(() => {
-                        releaseWindow();
-                        end(true);
+                    projects.current
+                      ?.flush()
+                      .then((ok) => {
+                        if (!ok) {
+                          show(null);
+                          return;
+                        }
+                        return call("quit", {}).then(() => {
+                          releaseWindow();
+                          end(true);
+                        });
                       })
                       .catch(err)
                   }

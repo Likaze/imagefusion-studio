@@ -1,5 +1,6 @@
 The application source is MIT licensed. Third-party terms apply independently.
 
+- Desktop builds ship the x64 WebView2Loader.dll from Microsoft.Web.WebView2 1.0.2903.40, unmodified. See licenses/WebView2.txt and https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2903.40 . The system WebView2 Runtime is not bundled.
 - React, React DOM and Scheduler, Tailwind CSS and Lucide React are included in the compiled UI. See licenses/.
 - The portable distribution includes unmodified Python 3.13.15 embeddable x64 files from https://www.python.org/ftp/python/3.13.15/python-3.13.15-embed-amd64.zip with python/LICENSE.txt.
 - ComfyUI runs in a separate process. Its official Windows archive and 7zr are retrieved only on request. See https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.50.0 and https://www.7-zip.org/license.txt.
@@ -23,3 +24,7 @@ The application source is MIT licensed. Third-party terms apply independently.
 
 - The PNG reader and encoder in src/png.ts adapt the earlier PatchPick project. Copyright (c) 2026 PatchPick contributors. MIT terms are reproduced in licenses/PatchPick.txt. The Mica compositing UI and tiled history are implemented here. No PatchPick model or external server is needed.
 - Tools, tests and CI use development packages listed in package-lock.json or installed separately. They are not required to use the Windows app. The separate developer distribution omits the Windows launcher executable and embedded Python. It retains the compiled UI, ONNX Runtime Web, the WebSocket wheel and their notices.
+
+- Optional SDXL reference controls can use user-provided ControlNet weights and https://github.com/cubiq/ComfyUI_IPAdapter_plus. The custom node and its weights are installed separately by the user.
+
+- The optional Windows installer uses NSIS 3.11 (NSIS contributors). See https://nsis.sourceforge.io/License .

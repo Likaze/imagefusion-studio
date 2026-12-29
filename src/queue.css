@@ -1,0 +1,24 @@
+.queueLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--edge);
+  font-size: 13px;
+}
+.queueLine > :first-child {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.queueLine small {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.tools .queueButton {
+  width: auto;
+  min-width: 32px;
+  gap: 3px;
+  color: var(--teal);
+  font-size: 12px;
+}

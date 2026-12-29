@@ -29,6 +29,12 @@ def check(base):
         )
         page = b.new_page(viewport=dict(width=1366, height=768), accept_downloads=True)
         page.set_default_timeout(7000)
+        # Mirror only the WebView2 outbound state channel.
+        page.add_init_script("""
+        window.chrome ??= {};
+        window.hostMessages = [];
+        window.chrome.webview = {postMessage: value => window.hostMessages.push(value)};
+        """)
         errors = []
         home = f"http://127.0.0.1:{server.server_port}/"
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -67,9 +73,20 @@ def check(base):
             def tap(txt):
                 page.get_by_text(txt, exact=True).first.click()
 
+            tap("增强")
             expect(page.locator(".frame .tag.l")).to_have_text("输入图")
             expect(page.locator(".frame .tag.r")).to_have_text("超分 2×")
+            page.wait_for_function("hostMessages.includes('idle')")
+            with page.expect_file_chooser() as select:
+                page.keyboard.press("Control+o")
+            select.value.set_files([])
+            with page.expect_download() as output:
+                page.keyboard.press("Control+s")
+            assert (
+                output.value.path().read_bytes() == (ROOT / "ui/after.png").read_bytes()
+            )
             tap("创作")
+            page.get_by_label("绘画模型", exact=True).select_option("anime")
             tap("中文选词")
             tap("海边电车")
             tap("雪山")
@@ -101,6 +118,7 @@ def check(base):
             hit("候选图")
             hit("合成图")
             stroke()
+            page.wait_for_function("hostMessages.at(-1) === 'dirty'")
             expect(dlg.get_by_text("存入作品")).to_be_enabled()
             hit("来源图")
             page.keyboard.press("Control+z")
@@ -112,7 +130,9 @@ def check(base):
             page.keyboard.press("Control+z")
             hit("取用笔")
             page.keyboard.down("Space")
-            expect(dlg.get_by_text("候选图")).to_have_attribute("aria-pressed", "true")
+            expect(
+                dlg.get_by_role("button", name="候选图", exact=True)
+            ).to_have_attribute("aria-pressed", "true")
             page.keyboard.up("Space")
             hit("差异图")
             dlg.get_by_label("黑底").click()
@@ -131,9 +151,25 @@ def check(base):
             expect(dlg.locator(".mixSource").nth(2)).to_have_attribute(
                 "aria-pressed", "true"
             )
+            hit("图层与对齐")
+            dlg.get_by_label("混合模式").select_option("滤色")
+            dlg.get_by_label("新笔迹与下方蒙版叠加").check()
+            with page.expect_download() as layer_download:
+                hit("保存图层 .ifs")
+            archive = base / "test.ifs"
+            layer_download.value.save_as(archive)
+            dlg.get_by_label("混合模式").select_option("正常")
+            page.once("dialog", lambda d: d.accept())
+            with page.expect_file_chooser() as select_file:
+                hit("打开工程")
+            select_file.value.set_files(archive)
+            expect(dlg.get_by_label("混合模式")).to_have_value("滤色")
+            expect(dlg.get_by_label("新笔迹与下方蒙版叠加")).to_be_checked()
+            hit("图层与对齐")
             hit("来源图")
             hit("存入作品")
             expect(dlg.locator(".mixSave")).to_contain_text("已存入作品 · 回读通过")
+            page.wait_for_function("hostMessages.at(-1) === 'clean'")
             entry = app.gallery()[0]
             assert entry["key"] == "mix"
             saved = (base / "output" / entry["file"]).read_bytes()
@@ -152,11 +188,14 @@ def check(base):
             page.locator(".gallery>div").filter(has_text="局部合成").locator(
                 "button"
             ).first.click()
+            tap("打开增强")
             page.get_by_text(entry["file"], exact=True).wait_for()
             open_mix()
             expect(dlg.locator(".mixSource")).to_have_count(1)
             expect(dlg.locator(".mixSource")).to_contain_text("原始像素")
-            dlg.locator("input[type=file]").set_input_files(ROOT / "ui/after.png")
+            dlg.locator("input[type=file][accept='image/png']").set_input_files(
+                ROOT / "ui/after.png"
+            )
             expect(dlg.locator(".mixSource")).to_have_count(2)
             stroke()
             page.keyboard.press("Escape")

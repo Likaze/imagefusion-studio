@@ -1,6 +1,7 @@
 """Small, fixed ComfyUI API graphs. Values from the UI never select a checkpoint path."""
 
 import json
+import guidance
 from pathlib import Path, PureWindowsPath
 
 PACKS = json.loads(Path(__file__).with_name("models.json").read_text(encoding="utf-8"))
@@ -72,6 +73,10 @@ def quadrants(node, run_tile, latent, side):
 
 def graph(key, job, image=None):
     nodes = {}
+    areas = guidance.areas(job.get("areas"), key, job.get("refine"))
+    guide = guidance.validate(job.get("guide"), key, image, job.get("refine"))
+    if guide.get("guideOnly") and job.get("_mask"):
+        raise ValueError("仅参考模式不能同时使用选区")
     refine = job.get("refine", False)
     tuning = validate_tuning(key, job.get("tuning", {}), refine)
     if refine and (
@@ -198,7 +203,9 @@ def graph(key, job, image=None):
         if not quick and (w, h) not in SHAPES:
             raise ValueError("请选择预设尺寸")
         if key == "anime":
-            model = node("CheckpointLoaderSimple", ckpt_name=names[0])
+            model = node(
+                "CheckpointLoaderSimple", ckpt_name=guide.get("checkpoint", names[0])
+            )
             clip, vae = output(model, 1), output(model, 2)
         else:
             if image or job.get("lora"):
@@ -244,8 +251,10 @@ def graph(key, job, image=None):
                     strength_model=strength,
                 )
         pos = node("CLIPTextEncode", text=prompt, clip=clip)
+        pos = guidance.regional(node, pos, clip, areas)
         if image:
             pixels = src if mask else scale(src, w, h, "center")
+        if image and not guide.get("guideOnly"):
             latent = (
                 node("VAEEncodeTiled", pixels=pixels, vae=vae, **tiled)
                 if small or refine
@@ -266,6 +275,8 @@ def graph(key, job, image=None):
             ):
                 raise ValueError("请检查重绘强度和负面词")
             neg = node("CLIPTextEncode", text=negative, clip=clip)
+            if guide and image:
+                model, pos, neg = guidance.apply(node, guide, model, pos, neg, pixels)
             if refine and denoise > 0.4:
                 raise ValueError("分块精修的重绘强度最高为 40%")
 
@@ -277,7 +288,7 @@ def graph(key, job, image=None):
                     part,
                     tuning.get("steps", 4 if refine else 12 if quick else 24),
                     tuning.get("cfg", 5.5),
-                    denoise if image else 1.0,
+                    denoise if image and not guide.get("guideOnly") else 1.0,
                     tuning.get("sampler", "dpmpp_2m"),
                     tuning.get("scheduler", "karras"),
                     offset,

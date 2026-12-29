@@ -1,6 +1,7 @@
 """Small named creation recipes. Never store source images or engine secrets."""
 
 import json
+import guidance
 import sqlite3
 import uuid
 from graph import graph
@@ -74,6 +75,12 @@ def normalize(item):
         refine=refine,
         draft=draft,
     )
+    areas = guidance.areas(item.get("areas"), key, refine)
+    if areas:
+        saved["areas"] = areas
+    guide = guidance.validate(item.get("guide"), key, True, refine)
+    if guide:
+        saved["guide"] = guide
     if seed is not None:
         saved["seed"] = seed
     # Validate the same parameter combinations as the worker. Building the
@@ -128,3 +135,39 @@ def remove(c, data):
     ):
         raise ValueError("配方已变更，请重新打开配方列表")
     return dict(id=ident)
+
+
+def import_pack(c, pack):
+    """A declarative extension can register templates, never code or raw nodes."""
+    if (
+        not isinstance(pack, dict)
+        or set(pack) != {"format", "workflows"}
+        or pack.get("format") != "imagefusion.workflows/1"
+    ):
+        raise ValueError("请选择 ImageFusion 工作流包")
+    items = pack["workflows"]
+    if not isinstance(items, list) or not 1 <= len(items) <= 24:
+        raise ValueError("每次可导入 1 到 24 条工作流")
+    result = []
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"name", "recipe"}:
+            raise ValueError("工作流条目格式有误")
+        recipe = item["recipe"]
+        if not isinstance(recipe, dict) or set(recipe) - {
+            "areas",
+            "key",
+            "draft",
+            "style",
+            "lighting",
+            "negative",
+            "layers",
+            "shape",
+            "seed",
+            "denoise",
+            "refine",
+            "tuning",
+            "guide",
+        }:
+            raise ValueError("工作流含不支持的字段")
+        result.append(add(c, item))
+    return result

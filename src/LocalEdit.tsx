@@ -1,13 +1,25 @@
+import { desktop } from "./desktop";
+import { tr } from "./locale";
+import { connected } from "./wand";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { Brush, Check, Eraser, Undo2, X } from "lucide-react";
 type Point = [number, number];
-type Stroke = { points: Point[]; diameter: number; erase: boolean };
+type Stroke = {
+  spans?: number[][];
+  points: Point[];
+  diameter: number;
+  erase: boolean;
+};
 export type MaskDraft = { strokes: Stroke[]; overlay: string; blob: Blob };
 type Picture = { src: string; name: string; w: number; h: number };
 
 function ink(c: CanvasRenderingContext2D, s: Stroke, start: number) {
   c.globalCompositeOperation = s.erase ? "destination-out" : "source-over";
   c.fillStyle = c.strokeStyle = "#0cb89b";
+  if (s.spans) {
+    for (const [x, y, w] of s.spans) c.fillRect(x, y, w, 1);
+    return;
+  }
   c.lineWidth = s.diameter;
   c.lineCap = c.lineJoin = "round";
   const [x, y] = s.points[start];
@@ -20,6 +32,46 @@ function ink(c: CanvasRenderingContext2D, s: Stroke, start: number) {
     for (let i = start + 1; i < s.points.length; i++) c.lineTo(...s.points[i]);
     c.stroke();
   }
+}
+
+function renderMask(src: HTMLCanvasElement) {
+  const { width: w, height: h } = src;
+  const overlay = src.toDataURL("image/png");
+  const target = document.createElement("canvas");
+  target.width = w;
+  target.height = h;
+  const out = target.getContext("2d")!;
+  // Feather the inner edge. The blur must not expand the selected area.
+  out.drawImage(src, 0, 0);
+  out.globalCompositeOperation = "destination-in";
+  out.filter = "blur(3px)";
+  out.drawImage(src, 0, 0);
+  out.filter = "none";
+  out.globalCompositeOperation = "source-in";
+  out.fillStyle = "white";
+  out.fillRect(0, 0, w, h);
+  out.globalCompositeOperation = "destination-over";
+  out.fillStyle = "black";
+  out.fillRect(0, 0, w, h);
+  return { overlay, target };
+}
+export async function restoreMask(
+  strokes: MaskDraft["strokes"],
+  shape: number[],
+): Promise<MaskDraft | null> {
+  if (!strokes.length) return null;
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = shape;
+  const ctx = canvas.getContext("2d")!;
+  for (const stroke of strokes) ink(ctx, stroke, 0);
+  const { overlay, target } = renderMask(canvas);
+  const blob = await new Promise<Blob>((ok, fail) =>
+    target.toBlob(
+      (b) => (b ? ok(b) : fail(Error("选区恢复失败"))),
+      "image/png",
+    ),
+  );
+  return { strokes, blob, overlay };
 }
 
 export function LocalEdit({
@@ -40,6 +92,8 @@ export function LocalEdit({
     pointer = useRef<HTMLDivElement>(null);
   const pending = useRef<Stroke | null>(null);
   const [strokes, update] = useState<Stroke[]>(existing?.strokes || []);
+  const [wand, setWand] = useState(false),
+    [tolerance, setTolerance] = useState(24);
   const [erase, tool] = useState(false),
     [diameter, size] = useState(72);
   const [conceal, hide] = useState(false),
@@ -75,6 +129,39 @@ export function LocalEdit({
     if (e.button !== 0 || !e.isPrimary || saving || pending.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     hint("");
+    if (wand) {
+      try {
+        const im = e.currentTarget.parentElement!.querySelector("img")!;
+        const temp = document.createElement("canvas");
+        temp.width = w;
+        temp.height = h;
+        const ctx = temp.getContext("2d")!,
+          ratio = Math.max(w / photo.w, h / photo.h);
+        ctx.drawImage(
+          im,
+          (w - photo.w * ratio) / 2,
+          (h - photo.h * ratio) / 2,
+          photo.w * ratio,
+          photo.h * ratio,
+        );
+        const [x, y] = locate(e);
+        const spans = connected(
+          ctx.getImageData(0, 0, w, h).data,
+          w,
+          h,
+          x,
+          y,
+          tolerance,
+        );
+        update((list) => [
+          ...list,
+          { points: [], diameter: 1, erase: false, spans },
+        ]);
+      } catch (err) {
+        hint(err instanceof Error ? err.message : "请重新选择");
+      }
+      return;
+    }
     const s = { points: [locate(e)], diameter, erase };
     pending.current = s;
     ink(e.currentTarget.getContext("2d")!, s, 0);
@@ -105,23 +192,7 @@ export function LocalEdit({
       return;
     }
     save(true);
-    const overlay = src.toDataURL("image/png");
-    const target = document.createElement("canvas");
-    target.width = w;
-    target.height = h;
-    const out = target.getContext("2d")!;
-    // Feather the inner edge. The blur must not expand the selected area.
-    out.drawImage(src, 0, 0);
-    out.globalCompositeOperation = "destination-in";
-    out.filter = "blur(3px)";
-    out.drawImage(src, 0, 0);
-    out.filter = "none";
-    out.globalCompositeOperation = "source-in";
-    out.fillStyle = "white";
-    out.fillRect(0, 0, w, h);
-    out.globalCompositeOperation = "destination-over";
-    out.fillStyle = "black";
-    out.fillRect(0, 0, w, h);
+    const { overlay, target } = renderMask(src);
     target.toBlob((blob) => {
       if (!dlg.current?.open) return;
       if (blob) apply({ strokes, overlay, blob });
@@ -130,6 +201,28 @@ export function LocalEdit({
         hint("选区保存失败，请重试");
       }
     }, "image/png");
+  }
+  const unconfirmed =
+    strokes.length !== (existing?.strokes.length || 0) ||
+    strokes.some((s, i) => s !== existing?.strokes[i]);
+  useEffect(() => {
+    if (!unconfirmed) return;
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    desktop?.postMessage("dirty");
+    window.addEventListener("beforeunload", guard);
+    return () => {
+      desktop?.postMessage("clean");
+      window.removeEventListener("beforeunload", guard);
+    };
+  }, [unconfirmed]);
+  function dismiss() {
+    if (saving) return;
+    if (unconfirmed && !window.confirm(tr("放弃本次未确认的选区修改？")))
+      return;
+    close();
   }
   function undo() {
     update((list) => list.slice(0, -1));
@@ -140,7 +233,10 @@ export function LocalEdit({
       className="retouch"
       aria-label="局部重绘"
       ref={dlg}
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault();
+        dismiss();
+      }}
       onKeyDown={(e) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
           e.preventDefault();
@@ -150,12 +246,13 @@ export function LocalEdit({
     >
       <div className="paintHeading">
         <h2>局部重绘</h2>
-        <button aria-label="关闭局部重绘" onClick={close}>
+        <button aria-label="关闭局部重绘" onClick={dismiss}>
           <X />
         </button>
       </div>
       <p>
-        涂出要修改的部分。绿色区域会重绘，画布按 {w} × {h} 居中裁切。
+        {wand ? "点选相近的连通色块，容差越大范围越广。" : "涂出要修改的部分。"}
+        绿色区域会重绘，画布按 {w} × {h} 居中裁切。
       </p>
       <div className="paperArea">
         <div
@@ -187,30 +284,59 @@ export function LocalEdit({
       <div className="brushRow">
         <button
           className="toolBtn"
-          aria-pressed={!erase}
-          onClick={() => tool(false)}
+          aria-pressed={!wand && !erase}
+          onClick={() => {
+            tool(false);
+            setWand(false);
+          }}
         >
           <Brush />
           画笔
         </button>
         <button
           className="toolBtn"
-          aria-pressed={erase}
-          onClick={() => tool(true)}
+          aria-pressed={!wand && erase}
+          onClick={() => {
+            tool(true);
+            setWand(false);
+          }}
         >
           <Eraser />
           橡皮
         </button>
-        <input
-          aria-label="笔刷直径"
-          type="range"
-          value={diameter}
-          min={8}
-          max={200}
-          step={2}
-          onChange={(e) => size(+e.target.value)}
-        />
-        <small>{diameter} px</small>
+        <button
+          className="toolBtn"
+          aria-pressed={wand}
+          onClick={() => setWand(true)}
+        >
+          魔棒
+        </button>
+        {wand ? (
+          <>
+            <input
+              aria-label="色差容差"
+              type="range"
+              min={0}
+              max={100}
+              value={tolerance}
+              onChange={(e) => setTolerance(+e.target.value)}
+            />
+            <small>容差 {tolerance}</small>
+          </>
+        ) : (
+          <>
+            <input
+              aria-label="笔刷直径"
+              type="range"
+              value={diameter}
+              min={8}
+              max={200}
+              step={2}
+              onChange={(e) => size(+e.target.value)}
+            />
+            <small>{diameter} px</small>
+          </>
+        )}
         <button
           onClick={undo}
           title="撤销一笔"

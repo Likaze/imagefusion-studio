@@ -18,6 +18,8 @@ def plan_graph(data, *, exporting=False, prefix="Mica-reference"):
     spec = {
         k: data[k]
         for k in (
+            "areas",
+            "guide",
             "shape",
             "negative",
             "layers",

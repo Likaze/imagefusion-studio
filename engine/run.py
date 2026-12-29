@@ -1,6 +1,7 @@
 """Run a private, short-lived ComfyUI worker. One job, one process, no shared queues."""
 
 import ctypes
+import guidance
 import json
 import os
 import re
@@ -211,9 +212,11 @@ def launch_options(number, rescue, compact):
     return args
 
 
-def start_worker(tick, rescue, compact=False):
+def start_worker(tick, rescue, compact=False, adapter=False):
     number = port()
     args = launch_options(number, rescue, compact)
+    if adapter:
+        args += ["--whitelist-custom-nodes", guidance.PLUGIN]
     with (BASE / "engine.log").open("ab" if rescue else "wb") as log:
         proc = subprocess.Popen(
             args, cwd=PORTABLE, stdout=log, stderr=log, creationflags=CREATE_FLAGS
@@ -241,6 +244,13 @@ def process(key, job, inputs, tick, record):
         raise ValueError("Krea 默认关闭")
     if not 1 <= len(inputs) <= 12 or len(inputs) > 1 and key not in SCALES:
         raise ValueError("仅增强模式支持批量，最多 12 张")
+    guide = guidance.validate(job.get("guide"), key, inputs[0], job.get("refine"))
+    if guide:
+        guidance.require(
+            guide,
+            guidance.catalog(BASE, Path(PACKS["anime"]["files"][0]["file"]).name),
+            job.get("_allowAdapter"),
+        )
     local = set(loras())
     for layer in job.get("layers", []):
         if layer["file"] not in local:
@@ -263,7 +273,7 @@ def process(key, job, inputs, tick, record):
     stats = machine()
     risk(key, stats)
     compact = compact_mode(stats)
-    for spec in PACKS[key]["files"]:
+    for spec in [] if "checkpoint" in guide else PACKS[key]["files"]:
         if not verify(spec, MODELS / spec["file"], tick):
             raise ValueError("模型缺失或校验失败 · " + spec["file"])
     proc = None
@@ -282,7 +292,23 @@ def process(key, job, inputs, tick, record):
             room(200000000)
             while True:
                 if proc is None:
-                    proc, number = start_worker(report, rescue, compact)
+                    proc, number = (
+                        start_worker(report, rescue, compact, True)
+                        if "adapter" in guide
+                        else start_worker(report, rescue, compact)
+                    )
+                    if guide:
+                        expected = {
+                            n["class_type"]
+                            for n in graph(key, cfg, f.name if f else None).values()
+                        }
+                        unavailable = expected - set(
+                            api(number, "object_info", timeout=40)
+                        )
+                        if unavailable:
+                            raise ValueError(
+                                "当前引擎缺少节点 · " + ", ".join(sorted(unavailable))
+                            )
                 cfg["rescue"] = rescue
                 g = graph(key, cfg, f.name if f else None)
                 try:

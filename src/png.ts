@@ -6,7 +6,7 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
   for (let j = 0; j < 8; j++) i = (i >>> 1) ^ (i & 1 ? 0xedb88320 : 0);
   return i >>> 0;
 });
-function crc(a: Uint8Array) {
+export function crc(a: Uint8Array) {
   let v = -1;
   for (let b of a) v = (v >>> 8) ^ crcTable[(v ^ b) & 255];
   return (v ^ -1) >>> 0;

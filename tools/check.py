@@ -9,10 +9,26 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine"))
 
 
+def webview_version():
+    import ctypes
+
+    loader = ctypes.WinDLL(str(ROOT / "WebView2Loader.dll"))
+    probe = loader.GetAvailableCoreWebView2BrowserVersionString
+    probe.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_wchar_p)]
+    probe.restype = ctypes.c_long
+    version = ctypes.c_wchar_p()
+    if probe(None, ctypes.byref(version)) < 0:
+        return None
+    try:
+        return version.value
+    finally:
+        ctypes.windll.ole32.CoTaskMemFree(version)
+
+
 def main():
     problems = []
     manifest = ROOT / "checksums.txt"
-    print("ImageFusion Studio 1.0.2 · 本机自检")
+    print("ImageFusion Studio 2.0.1 · 本机自检")
     if manifest.is_file():
         entries = manifest.read_text(encoding="utf-8").splitlines()
         for line in entries:
@@ -37,6 +53,15 @@ def main():
     m = run.machine()
     print(f"本盘剩余 {m['disk'] / 1e9:.1f} GB")
     if m["windows"]:
+        if (ROOT / "ImageFusion.exe").is_file():
+            try:
+                version = webview_version()
+            except (AttributeError, OSError):
+                version = None
+            if version:
+                print("桌面窗口 · WebView2", version)
+            else:
+                problems.append("WebView2 不可用，请修复运行时或改用 Start.cmd。")
         print(f"内存可用 {m['free'] / 2**30:.1f} / {m['ram'] / 2**30:.1f} GiB")
         if m["gpu"]:
             print(

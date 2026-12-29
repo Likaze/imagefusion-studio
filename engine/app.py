@@ -23,7 +23,11 @@ from urllib.parse import urlsplit
 import diagnose
 import composite
 import metrics
+import maintenance
+import render_queue
 import presets
+import projects
+import guidance
 import workflow
 from catalog import hints, preview_bytes, sizes
 from graph import PACKS, validate_tuning
@@ -50,6 +54,7 @@ lock = threading.RLock()
 stop = threading.Event()
 job = {"state": "idle"}
 worker = None
+queue = render_queue.Queue()
 staged = {}
 check_report = None
 
@@ -57,8 +62,8 @@ check_report = None
 def stage(raw):
     validate_png(raw)
     with lock:
-        if job["state"] == "busy":
-            raise ValueError("正在执行任务")
+        if job["state"] == "busy" and job.get("action") != "run":
+            raise ValueError("正在执行维护任务")
         for k, (path, t) in list(staged.items()):
             if time.monotonic() - t > 1200:
                 path.unlink(missing_ok=True)
@@ -109,7 +114,7 @@ def star(name):
         return info["star"]
 
 
-def batch(data):
+def batch(data, ticket=None):
     ids = data.get("staged", [])
     mask_id = data.get("mask")
     if not isinstance(ids, list) or any(not isinstance(i, str) for i in ids):
@@ -130,15 +135,19 @@ def batch(data):
         staged[k] = (path, time.monotonic())
         ids = [k]
     all_ids = [*ids, mask_id] if mask_id is not None else ids
-    with lock:
-        if (
-            len(ids) > 12
-            or len(set(all_ids)) != len(all_ids)
-            or any(i not in staged for i in all_ids)
-        ):
-            raise ValueError("请重新导入图片，每批最多 12 张")
-        paths = [staged.pop(k)[0] for k in ids]
-        mask = staged.pop(mask_id)[0] if mask_id is not None else None
+    if ticket is not None:
+        paths = [ticket.inputs[k] for k in ids]
+        mask = ticket.inputs[mask_id] if mask_id is not None else None
+    else:
+        with lock:
+            if (
+                len(ids) > 12
+                or len(set(all_ids)) != len(all_ids)
+                or any(i not in staged for i in all_ids)
+            ):
+                raise ValueError("请重新导入图片，每批最多 12 张")
+            paths = [staged.pop(k)[0] for k in ids]
+            mask = staged.pop(mask_id)[0] if mask_id is not None else None
     cfg = {
         k: data[k]
         for k in (
@@ -156,14 +165,19 @@ def batch(data):
             "draft",
             "style",
             "lighting",
+            "areas",
+            "guide",
             "tuning",
             "refine",
         )
         if k in data
     }
     cfg["group"] = job["id"]
+    if data.get("allowAdapter") is True:
+        cfg["_allowAdapter"] = True
 
     def record(name, info):
+        info = {k: v for k, v in info.items() if k != "_allowAdapter"}
         if mask:
             info = {k: v for k, v in info.items() if k != "_mask"}
             info["masked"] = True
@@ -192,10 +206,11 @@ def batch(data):
             cfg["_mask"] = mask.name
         process(data["key"], cfg, paths or [None], tick, record)
     finally:
-        if mask:
-            mask.unlink(missing_ok=True)
-        for path in paths:
-            path.unlink(missing_ok=True)
+        if ticket is None:
+            if mask:
+                mask.unlink(missing_ok=True)
+            for path in paths:
+                path.unlink(missing_ok=True)
     return job["files"][0]
 
 
@@ -220,21 +235,47 @@ def prepare():
             "CREATE TABLE IF NOT EXISTS art (file TEXT PRIMARY KEY, info TEXT)"
         )
         presets.prepare(conn)
+        projects.prepare(conn)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
         metrics.prepare(conn)
+    for folder in guidance.FOLDERS.values():
+        (MODELS / folder).mkdir(exist_ok=True, parents=True)
 
 
 def gallery(limit=True):
+    results = []
     with db() as conn:
-        return [
-            dict(json.loads(v), file=k)
-            for k, v in conn.execute(
-                "SELECT * FROM art ORDER BY rowid DESC"
-                + (" LIMIT 250" if limit else "")
-            )
-            if re.fullmatch(ARTNAME, k)
-            and (BASE / "output" / k).is_file()
-            and not (BASE / "output" / k).is_symlink()
-        ]
+        for name, raw in conn.execute("SELECT file,info FROM art ORDER BY rowid DESC"):
+            if not isinstance(name, str) or not re.fullmatch(ARTNAME, name):
+                continue
+            path = BASE / "output" / name
+            try:
+                if path.is_symlink() or not path.is_file():
+                    continue
+                info = json.loads(raw)
+                if not isinstance(info, dict) or info.get("key") not in (*PACKS, "mix"):
+                    continue
+                stat = path.stat()
+                results.append(
+                    dict(
+                        info,
+                        file=name,
+                        previewVersion=f"{stat.st_mtime_ns}-{stat.st_size}",
+                    )
+                )
+            except (OSError, ValueError, TypeError, RecursionError):
+                continue
+            if limit and len(results) >= 250:
+                break
+    return results
+
+
+def activity():
+    with db() as c:
+        runs = metrics.recent(c)
+    return dict(gallery=gallery(), runs=runs, disk=shutil.disk_usage(BASE).free)
 
 
 def tick(label, done, total):
@@ -253,7 +294,7 @@ def device_check():
     return check_report
 
 
-def task(data):
+def task(data, ticket=None):
     try:
         key = data["key"]
         if data["action"] == "check":
@@ -264,6 +305,9 @@ def task(data):
                 if report["missing"]
                 else "CUDA 计算和工作流节点检查通过"
             )
+        elif data["action"] == "maintenance":
+            result = dict(report=maintenance.maintain(data, tick))
+            message = "本地检查完成，请查看逐项结果"
         elif data["action"] == "install":
             extra = data.get("withModel")
             room(preflight(key, extra))
@@ -284,7 +328,7 @@ def task(data):
             outcome = "error"
             try:
                 with meter:
-                    result = dict(file=batch(data))
+                    result = dict(file=batch(data, ticket))
                 outcome = "success"
             except Cancel:
                 outcome = "cancelled"
@@ -295,36 +339,84 @@ def task(data):
                 )
             message = f"已保存 {len(job['files'])} 张作品"
         with lock:
-            job.update(state="success", label=message, **result)
+            finish(ticket, state="success", label=message, **result)
     except Cancel:
         with lock:
             message = {
                 "install": "安装已取消，已下载的分段会在下次安装时检查",
                 "check": "环境检测已取消",
+                "maintenance": "维护已停止，已完成的导入或备份保留在 data 下",
             }.get(data["action"], "任务已取消，已完成的图片保留在作品页")
-            job.update(state="cancelled", label=message)
+            finish(ticket, state="cancelled", label=message)
     except Exception as e:
         traceback.print_exc()
         with lock:
-            job.update(state="error", label=str(e)[:500] or type(e).__name__)
+            finish(ticket, state="error", label=str(e)[:500] or type(e).__name__)
+
+
+def snapshot():
+    return dict(job, queue=queue.snapshot())
+
+
+def finish(ticket, **result):
+    job.update(**result)
+    if ticket is not None:
+        queue.finish(job)
+        schedule()
+
+
+def schedule():
+    global worker
+    if queue.closing or queue.active or not queue.waiting:
+        return
+    if queue.paused and queue.waiting[0].data["action"] == "run":
+        return
+    ticket = queue.active = queue.waiting.pop(0)
+    data = ticket.data
+    stop.clear()
+    job.clear()
+    job.update(
+        state="busy",
+        label="正在准备",
+        action=data["action"],
+        withModel=data.get("withModel"),
+        key=data["key"],
+        done=0,
+        total=0,
+        id=ticket.id,
+    )
+    worker = threading.Thread(target=task, args=(data, ticket))
+    worker.start()
+
+
+def control(data):
+    with lock:
+        queue.control(data.get("op"), data.get("id"))
+        schedule()
+        return snapshot()
 
 
 def begin(data):
-    global worker
     with lock:
-        if job["state"] == "busy":
+        if (job["state"] == "busy" or queue.waiting) and (
+            data["action"] != "run" or job["state"] == "busy" and job["action"] != "run"
+        ):
             raise ValueError("请等待当前任务完成")
         if (
-            data["action"] not in ("install", "run", "check")
+            data["action"] not in ("install", "run", "check", "maintenance")
             or (data["action"] == "check" and data["key"] != "runtime")
             or data["key"] not in PACKS
             and not (
-                data["action"] in ("install", "check")
+                data["action"] in ("install", "check", "maintenance")
                 and data["key"] in ("runtime", "tagger")
             )
         ):
             raise ValueError("不在允许清单内")
-        if data["key"] == "krea" and data.get("experimental") is not True:
+        if (
+            data["action"] != "maintenance"
+            and data["key"] == "krea"
+            and data.get("experimental") is not True
+        ):
             raise ValueError("Krea 默认未开启")
         if data.get("withModel") is not None and (
             data["action"] != "install"
@@ -337,32 +429,50 @@ def begin(data):
                 raise ValueError(
                     "当前引擎缺少这套工作流需要的节点，请修复引擎后重新检测。"
                 )
+            guide = guidance.validate(
+                data.get("guide"),
+                data["key"],
+                data.get("staged") or data.get("image"),
+                data.get("refine"),
+            )
+            if guide:
+                guidance.require(
+                    guide,
+                    guidance.catalog(
+                        BASE, Path(PACKS["anime"]["files"][0]["file"]).name
+                    ),
+                    data.get("allowAdapter"),
+                )
+                data = dict(data, guide=guide)
             validate_tuning(
                 data["key"], data.get("tuning", {}), data.get("refine", False)
             )
-        stop.clear()
-        job.clear()
-        job.update(
-            state="busy",
-            label="正在准备",
-            action=data["action"],
-            withModel=data.get("withModel"),
-            key=data["key"],
-            done=0,
-            total=0,
-            id=secrets.token_hex(8),
-        )
-        worker = threading.Thread(target=task, args=(data,))
-        worker.start()
-        return job.copy()
+        queue.available()
+        if data["action"] != "run":
+            if data.get("staged") or data.get("mask") or data.get("image"):
+                raise ValueError("维护不接受图片输入")
+        elif data.get("image"):
+            if data.get("mask") or data.get("staged"):
+                raise ValueError("请只选一种图片输入")
+            data = data.copy()
+            data["staged"] = [stage(base64.b64decode(data.pop("image"), validate=True))]
+        ticket = render_queue.Ticket(data, staged)
+        queue.waiting.append(ticket)
+        schedule()
+        return dict(snapshot(), accepted=ticket.id)
 
 
 def status():
     files = loras()
     with db() as conn:
         runs = metrics.recent(conn)
+        lang = conn.execute(
+            "SELECT value FROM settings WHERE key='language'"
+        ).fetchone()
     return dict(
         runs=runs,
+        language=lang[0] if lang else "zh-CN",
+        resources=guidance.catalog(BASE, Path(PACKS["anime"]["files"][0]["file"]).name),
         hardware=(hw := machine()),
         compact=compact_mode(hw),
         diagnostics=check_report,
@@ -482,15 +592,24 @@ class Handler(BaseHTTPRequestHandler):
                     tmp.seek(0)
                     shutil.copyfileobj(tmp, self.wfile)
                 return
+            if path == "activity":
+                return self.send(activity())
             if path == "state":
                 return self.send(status())
+            if path == "projects":
+                with db() as c:
+                    return self.send(projects.items(c))
+            if re.fullmatch("project-image/[a-f0-9]{64}", path):
+                with db() as c:
+                    content = projects.image(c, path.split("/")[1])
+                return self.send(content, "image/png")
             if path == "presets":
                 with db() as c:
                     items = presets.list_all(c)
                 return self.send(items)
             if path == "job":
                 with lock:
-                    state = job.copy()
+                    state = snapshot()
                 return self.send(state)
             if (
                 re.fullmatch("output/" + ARTNAME, path)
@@ -511,7 +630,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(entry)
             if path == "stage":
                 return self.send({"id": stage(raw)})
+            if path == "project-image":
+                validate_png(raw)
+                room(len(raw) * 2 + 10_000_000)
+                with db() as c:
+                    digest = projects.upload(c, raw)
+                return self.send({"id": digest})
             data = json.loads(raw)
+            if path == "projects":
+                with db() as c:
+                    answer = projects.action(c, data)
+                return self.send(answer)
             if path == "preview":
                 buf, typ = preview_bytes(MODELS / "loras", data.get("file"), loras())
                 return self.send(buf, typ)
@@ -525,6 +654,21 @@ class Handler(BaseHTTPRequestHandler):
                         c, data
                     )
                 return self.send(item)
+            if path == "language":
+                lang = data.get("language")
+                if lang not in ("zh-CN", "en", "ja"):
+                    raise ValueError("语言不可用")
+                with db() as c:
+                    c.execute(
+                        "INSERT OR REPLACE INTO settings VALUES('language',?)", (lang,)
+                    )
+                return self.send(dict(language=lang))
+            if path == "import-workflows":
+                if size > 524288:
+                    raise ValueError("工作流包超过 512 KiB")
+                with db() as c:
+                    items = presets.import_pack(c, data)
+                return self.send(items)
             if path == "mode":
                 if type(data.get("pro")) is not bool:
                     raise ValueError("请选择极简版或专业版")
@@ -551,9 +695,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({})
             if path == "start":
                 return self.send(begin(data))
+            if path == "queue":
+                return self.send(control(data))
             if path == "cancel":
-                if data.get("id") == job.get("id"):
-                    stop.set()
+                with lock:
+                    if data.get("id") == job.get("id"):
+                        stop.set()
                 return self.send({})
             if path == "folder" and sys.platform == "win32":
                 os.startfile(
@@ -562,12 +709,15 @@ class Handler(BaseHTTPRequestHandler):
                             "models": MODELS,
                             "output": BASE / "output",
                             "loras": MODELS / "loras",
+                            "checkpoints": MODELS / "checkpoints",
                         }[data["folder"]]
                     )
                 )
                 return self.send({})
             if path == "quit":
-                stop.set()
+                with lock:
+                    queue.closing = True
+                    stop.set()
                 if windows:
                     windows.close()
                 else:
@@ -601,11 +751,19 @@ def main():
         clean()
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http:
             url = f"http://127.0.0.1:{http.server_port}/#{KEY}"
+            native = None
+            if (
+                managed
+                and sys.platform == "win32"
+                and (ROOT / "ImageFusion.exe").is_file()
+            ):
+                native = desktop.NativeWindow(ROOT, url)
             windows = http.windows = desktop.Windows(
                 managed,
                 lambda: desktop.launch_window(BASE, url, managed),
                 lambda: desktop.launch_window(BASE, url, False),
-                lambda: job["state"] == "busy",
+                lambda: job["state"] == "busy" or bool(queue.waiting),
+                native=native,
             )
             publish(url)
             print(url, flush=True)
@@ -621,7 +779,9 @@ def main():
                 pass
             finally:
                 windows.close()
-                stop.set()
+                with lock:
+                    queue.closing = True
+                    stop.set()
                 if worker:
                     worker.join()
                 clean()

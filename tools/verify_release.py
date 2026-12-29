@@ -29,11 +29,16 @@ def verify():
         assert len(rows) == len(entries) - 1
         for row in rows:
             digest, name = row.split("  ", 1)
-            assert hashlib.sha256(z.read("ImageFusion/" + name)).hexdigest() == digest, name
+            assert (
+                hashlib.sha256(z.read("ImageFusion/" + name)).hexdigest() == digest
+            ), name
         assert all(
             "ImageFusion/" + f in entries
             for f in (
                 "ImageFusion.exe",
+                "WebView2Loader.dll",
+                "licenses/WebView2.txt",
+                "tools/window.cpp",
                 "Start.cmd",
                 "Migrate.cmd",
                 "Check.cmd",
@@ -92,6 +97,13 @@ def verify():
                 proc.kill()
                 proc.wait()
             proc.stdout.close()
+        if sys.platform == "win32":
+            subprocess.run(
+                [exe, "-I", "-B", "-X", "utf8", "tools/native_smoke.py"],
+                cwd=cwd,
+                check=True,
+                timeout=120,
+            )
     print(
         f"PASS {len(entries)} entries, clean portable service, offline first launch, settings and shutdown. Host: {sys.platform}"
     )

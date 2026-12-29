@@ -3,7 +3,6 @@
 import contextlib
 import http.client
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
@@ -90,33 +89,51 @@ def ownership(base, headless):
 
 
 def launch_window(base, url, desktop):
-    if desktop and sys.platform == "win32":
-        for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
-            if not os.environ.get(key):
-                continue
-            edge = Path(os.environ[key]) / "Microsoft/Edge/Application/msedge.exe"
-            if edge.is_file():
-                try:
-                    subprocess.Popen(
-                        [
-                            str(edge),
-                            "--no-first-run",
-                            "--no-default-browser-check",
-                            "--disable-background-mode",
-                            "--user-data-dir=" + str(base / "ifs-window"),
-                            "--app=" + url,
-                        ]
-                    )
-                    return
-                except OSError:
-                    continue
     webbrowser.open(url, new=1)
 
 
-class Windows:
-    """Track pages, not browser processes. Chromium may delegate to an existing process."""
+class NativeWindow:
+    """One window process per session. Managed by the Windows lock below."""
 
-    def __init__(self, enabled, opener, fallback, busy):
+    def __init__(self, root, url):
+        self.root = root
+        self.url = url
+        self.process = None
+
+    def show(self):
+        if self.process and self.process.poll() is None:
+            self.process.stdin.write(b"F")
+            return False
+        self.stop()
+        self.process = subprocess.Popen(
+            [str(self.root / "ImageFusion.exe"), "--window"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+            cwd=self.root,
+        )
+        self.process.stdin.write((self.url + "\n").encode("ascii"))
+        return True
+
+    def stop(self):
+        p, self.process = self.process, None
+        if p is None:
+            return
+        with contextlib.suppress(OSError):
+            p.stdin.close()  # EOF asks the STA thread to close the controller.
+        try:
+            p.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+
+
+class Windows:
+    """Track the desktop host and live pages, including browser fallback."""
+
+    def __init__(self, enabled, opener, fallback, busy, native=None):
+        self.native = native
         self.enabled = enabled
         self.opener = opener
         self.fallback = fallback
@@ -135,10 +152,25 @@ class Windows:
             if not show:
                 return True
             self.idle = None
+            if self.native:
+                try:
+                    if self.native.show():
+                        self.pending = (time.monotonic() + 35, False)
+                    return True
+                except OSError:
+                    self.fallback_now(time.monotonic())
+                    return True
             if self.enabled:
                 self.pending = (time.monotonic() + 10, False)
         threading.Thread(target=self.opener, daemon=True).start()
         return True
+
+    def fallback_now(self, now):
+        if self.native:
+            self.native.stop()
+            self.native = None
+        self.pending = (now + 25, True)
+        threading.Thread(target=self.fallback, daemon=True).start()
 
     def close(self):
         with self.lock:
@@ -175,13 +207,24 @@ class Windows:
         with self.lock:
             if self.closing.is_set():
                 return
+            if self.native and self.native.process:
+                code = self.native.process.poll()
+                if code is not None:
+                    self.native.stop()
+                    if code != 0:
+                        self.fallback_now(now)
+                        return
+                    # Closing before the first frame is an intentional exit.
+                    self.pending = None
+                    self.idle = now
+                elif not self.pending:
+                    return
             if self.pending:
                 until, used = self.pending
                 if now < until:
                     return
                 if not used:
-                    self.pending = (now + 25, True)
-                    threading.Thread(target=self.fallback, daemon=True).start()
+                    self.fallback_now(now)
                     return
                 self.pending = None
                 if not self.count:
@@ -194,4 +237,6 @@ class Windows:
     def monitor(self, http):
         while not self.closing.wait(0.25):
             self.step(time.monotonic())
+        if self.native:
+            self.native.stop()
         http.shutdown()

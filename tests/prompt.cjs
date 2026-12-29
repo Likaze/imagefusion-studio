@@ -236,3 +236,100 @@ test("empty restored selection and bounded history", async () => {
   assert.equal(p.total, 0);
   assert.equal((await p.export()).changed, 0);
 });
+const { align } = load("patch"),
+  { layersFile, readLayers } = load("layerFile");
+test("layer masks overlap, erase individually, retain locked alpha and round-trip", async () => {
+  const layer = (val) => {
+    const s = base(0, 4, 4);
+    s.rgba.fill(val);
+    return s;
+  };
+  const p = new Patches(layer(20));
+  p.add(layer(60));
+  p.add(layer(200));
+  p.stack = true;
+  const brush = (i) => {
+    p.paint(1.5, 1.5, 1.5, 1.5, 0.8, i);
+    p.commit();
+  };
+  const pixel = async (q) => [
+    ...(await readPNG((await q.export()).blob)).rgba.slice(20, 24),
+  ];
+  brush(1);
+  brush(2);
+  p.layers[2].opacity = 50;
+  assert.deepEqual(await pixel(p), [130, 130, 130, 20]);
+  p.layers[2].mode = "正片叠底";
+  assert.deepEqual(await pixel(p), [54, 54, 54, 20]);
+  p.layers[2].mode = "滤色";
+  assert.deepEqual(await pixel(p), [136, 136, 136, 20]);
+  p.order.reverse();
+  assert.deepEqual(await pixel(p), [60, 60, 60, 20]);
+  p.layers[1].visible = false;
+  const f = layersFile(p),
+    q = await readLayers(f);
+  assert.deepEqual(await pixel(p), await pixel(q));
+  assert.deepEqual(q.layers, p.layers);
+  assert.deepEqual(q.order, p.order);
+  assert.equal(q.total, 1);
+  q.eraseLayer = true;
+  q.layers[1].visible = true;
+  q.paint(1.5, 1.5, 1.5, 1.5, 0.8, 1);
+  q.commit();
+  assert.equal(q.ids[5], 2);
+  q.undo();
+  assert.equal(q.ids[5], 3);
+  const raw = new Uint8Array(await f.arrayBuffer());
+  raw[raw.length - 1] ^= 1;
+  await assert.rejects(readLayers(new Blob([raw])));
+});
+test("small translation recovers matching pixels without changing originals", async () => {
+  const a = base(0, 76, 64),
+    b = base(0, 76, 64);
+  for (let i = 0; i < a.rgba.length; i++)
+    a.rgba[i] = ((i * 137) ^ ((i * i) >> 7)) % 256;
+  for (let y = 2; y < a.h; y++)
+    for (let x = 0; x < a.w - 4; x++)
+      for (let c = 0; c < 4; c++)
+        b.rgba[4 * (y * a.w + x) + c] = a.rgba[4 * ((y - 2) * a.w + x + 4) + c];
+  assert.deepEqual(align(a, b), { x: 4, y: -2 });
+  assert.equal(align(a, a), null);
+  const p = new Patches(a);
+  p.add(b);
+  Object.assign(p.layers[1], align(a, b));
+  p.paint(0, 0, 76, 64, 100, 1);
+  p.commit();
+  assert.equal((await p.export()).changed, 0);
+});
+test("wand accepts only seed-connected pixels and preserves gaps", () => {
+  const { connected } = load("wand");
+  const raw = new Uint8ClampedArray(4 * 5 * 3);
+  for (let y = 0; y < 3; y++) raw[(y * 5 + 2) * 4] = 200;
+  raw[(5 + 1) * 4] = 8;
+  assert.deepEqual(connected(raw, 5, 3, 0, 0, 10), [
+    [0, 0, 2],
+    [0, 1, 2],
+    [0, 2, 2],
+  ]);
+  assert.deepEqual(connected(raw, 5, 3, 0, 0, 0), [
+    [0, 0, 2],
+    [0, 1, 1],
+    [0, 2, 2],
+  ]);
+});
+test("compressed preview cache respects byte and item limits, touches and replacement", () => {
+  const { PreviewCache } = load("thumbCache");
+  const c = new PreviewCache(5, 2),
+    a = new Blob(["aa"]),
+    b = new Blob(["bb"]);
+  c.put("a", a);
+  c.put("b", b);
+  assert.equal(c.get("a"), a);
+  c.put("c", a);
+  assert.equal(c.get("b"), undefined);
+  c.put("a", new Blob(["four"]));
+  assert.equal(c.bytes, 4);
+  assert.equal(c.entries.size, 1);
+  c.put("large", new Blob(["large file"]));
+  assert.equal(c.bytes, 4);
+});

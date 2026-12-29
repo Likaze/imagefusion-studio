@@ -7,6 +7,8 @@
 #include <windows.h>
 #include <wchar.h>
 
+int studio_window(HINSTANCE instance, const WCHAR *root);
+
 static HANDLE studio_job(void) {
     HANDLE job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION opts = {0};
@@ -24,6 +26,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     DWORD n = GetModuleFileNameW(NULL, root, 32768);
     if (!n || n > 32500 || !wcsrchr(root, L'\\')) return 1;
     *wcsrchr(root, L'\\') = 0;
+    if (!wcscmp(arguments, L"--window")) return studio_window(instance, root);
     wcscpy(bin, root);
     wcscat(bin, L"\\python\\python.exe");
     // Fixed command and absolute executable. No shell, PATH search or arbitrary arguments.

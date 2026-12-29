@@ -115,3 +115,29 @@ class Recipes(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     presets.add(c, dict(name=name, recipe=recipe()))
             self.assertEqual(presets.list_all(c), [])
+
+
+class WorkflowPacks(unittest.TestCase):
+    def test_import_and_rollback(self):
+        c = sqlite3.connect(":memory:")
+        self.addCleanup(c.close)
+        presets.prepare(c)
+        item = dict(name="Daylight", recipe=recipe())
+        pack = dict(format="imagefusion.workflows/1", workflows=[item])
+        with c:
+            self.assertEqual(presets.import_pack(c, pack)[0]["recipe"]["seed"], 0)
+        with self.assertRaises(ValueError), c:
+            presets.import_pack(
+                c, dict(pack, workflows=[dict(item, name="Night"), item])
+            )
+        self.assertEqual(len(presets.list_all(c)), 1)
+        for malicious in [
+            dict(item, code="bad"),
+            dict(name="unsafe", recipe=recipe(experimental=True)),
+            dict(
+                name="external",
+                recipe=recipe(guide={"checkpoint": "../escaped.safetensors"}),
+            ),
+        ]:
+            with self.assertRaises(ValueError), c:
+                presets.import_pack(c, dict(pack, workflows=[malicious]))

@@ -10,9 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PY_URL = "https://www.python.org/ftp/python/3.13.15/python-3.13.15-embed-amd64.zip"
 PY_HASH = "d1f04d990aee1253d8569e8e5104e30fa9f5fa830899f14843448872d936a2cf"
-ZIP = ROOT / "ImageFusion-Studio-1.0.2-win64.zip"
+ZIP = ROOT / "ImageFusion-Studio-2.0.1-win64.zip"
 GROUPS = [
     "ImageFusion.exe",
+    "WebView2Loader.dll",
+    "tools/window.cpp",
     "Start.cmd",
     "Check.cmd",
     "Migrate.cmd",
@@ -21,6 +23,7 @@ GROUPS = [
     ".github/workflows/check.yml",
     "README.md",
     "docs/studio.png",
+    "docs/IFS-Models.png",
     "docs/compare.png",
     "RESUME.md",
     "THIRD_PARTY.md",
@@ -52,6 +55,7 @@ GROUPS = [
     "tools/*.py",
     "tools/launcher.c",
     "tools/launcher.rc",
+    "tools/installer.nsi",
     "tools/mica.ico",
     "tools/python-files.txt",
 ]
@@ -92,9 +96,9 @@ def files():
     yield from python_files()
 
 
-def build():
+def build(destination=ZIP):
     checks = {}
-    temp = ZIP.with_suffix(".zip.tmp")
+    temp = destination.with_suffix(".zip.tmp")
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, compresslevel=7) as z:
         for name, data in files():
             if name in checks or name.lower().endswith(
@@ -111,7 +115,13 @@ def build():
                 )
             ):
                 raise ValueError(name)
-            if name.endswith(".exe") and (
+            if (
+                name == "WebView2Loader.dll"
+                and digest(data)
+                != "462b36fd1be6ca9f7563466a89e57c41ef4a4def3e0a84fa885d203aea4a3aaf"
+            ):
+                raise ValueError("Unexpected WebView2 loader")
+            if name.endswith((".exe", ".dll")) and (
                 data[:2] != b"MZ"
                 or data[struct.unpack_from("<I", data, 60)[0] :][:6]
                 != b"PE\x00\x00\x64\x86"
@@ -129,14 +139,14 @@ def build():
         for k, h in checks.items():
             if digest(z.read("ImageFusion/" + k)) != h:
                 raise ValueError(k)
-    temp.replace(ZIP)
+    temp.replace(destination)
     print(
-        ZIP,
+        destination,
         len(checks) + 1,
         "files",
-        ZIP.stat().st_size,
+        destination.stat().st_size,
         "bytes",
-        digest(ZIP.read_bytes()),
+        digest(destination.read_bytes()),
     )
 
 

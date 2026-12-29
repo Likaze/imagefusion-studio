@@ -28,6 +28,8 @@ export type Tuning = {
 };
 type Params = Required<Tuning>;
 export type FlowDraft = {
+  areas?: import("./Regions").Area[];
+  guide?: import("./Guidance").Guide;
   key: Engine;
   title: string;
   compact: boolean;
@@ -207,6 +209,14 @@ const stageOf: Record<string, number> = {
   LoraLoader: 0,
   LoraLoaderModelOnly: 0,
   UpscaleModelLoader: 0,
+  ControlNetLoader: 0,
+  IPAdapterModelLoader: 0,
+  CLIPVisionLoader: 0,
+  ControlNetApplyAdvanced: 2,
+  Canny: 2,
+  IPAdapterAdvanced: 2,
+  ConditioningSetAreaPercentage: 1,
+  ConditioningCombine: 1,
   CLIPTextEncode: 1,
   ConditioningZeroOut: 1,
   EmptyLatentImage: 2,
@@ -512,7 +522,10 @@ export function WorkflowDialog({
           ...JSON.parse(request),
           staged,
         });
-        save(await response.blob(), "ImageFusion-" + data.key + "-workflow.zip");
+        save(
+          await response.blob(),
+          "ImageFusion-" + data.key + "-workflow.zip",
+        );
       }
       msg("已提交给浏览器下载");
     } catch (e) {

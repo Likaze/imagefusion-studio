@@ -11,9 +11,24 @@ export const colors = ["#99a9a3", "#00b694", "#f7a64c", "#8b85fc", "#f37499"];
 const TILE = 64;
 type Stroke = Map<number, Uint8Array>;
 
-// Only the assignment map is mutable. Undo swaps the 64px tiles touched by a stroke.
+export type Blend = "正常" | "正片叠底" | "滤色";
+export type LayerState = {
+  opacity: number;
+  visible: boolean;
+  mode: Blend;
+  x: number;
+  y: number;
+};
+function initial(): LayerState {
+  return { opacity: 100, visible: true, mode: "正常", x: 0, y: 0 };
+}
+// Each pixel holds up to four mask bits. Brush history swaps only touched tiles.
 export class Patches {
   sources: Source[];
+  layers: LayerState[] = [initial()];
+  order: number[] = [];
+  stack = false;
+  eraseLayer = false;
   ids: Uint8Array;
   before: Stroke[] = [];
   after: Stroke[] = [];
@@ -40,6 +55,8 @@ export class Patches {
         "需要 " + this.w + " × " + this.h + " 的同尺寸改图，未缩放或裁切。",
       );
     if (this.sources.length >= 5) throw Error("每张底图最多添加 4 个版本");
+    this.order.push(this.sources.length);
+    this.layers.push(initial());
     return this.sources.push(s) - 1;
   }
   tile(x: number, y: number) {
@@ -75,13 +92,22 @@ export class Patches {
         if ((u - t * dx) ** 2 + (v - t * dy) ** 2 > r * r) continue;
         const i = y * this.w + x,
           old = this.ids[i];
-        if (old === id) continue;
+        const bit = 1 << (id - 1);
+        const next =
+          id === 0
+            ? 0
+            : this.eraseLayer
+              ? old & ~bit
+              : this.stack
+                ? old | bit
+                : bit;
+        if (old === next) continue;
         if (x >> 6 !== last) {
           this.tile(x, y);
           last = x >> 6;
         }
-        this.total += Number(id !== 0) - Number(old !== 0);
-        this.ids[i] = id;
+        this.total += Number(next !== 0) - Number(old !== 0);
+        this.ids[i] = next;
       }
     }
     return [x0, y0, x1, y1] as const;
@@ -130,18 +156,52 @@ export class Patches {
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const i = y * this.w + x,
-          p = 4 * i,
-          id = this.ids[i],
-          s =
-            this.sources[view === "底图" ? 0 : view === "候选图" ? chosen : id]
-              .rgba;
-        const a = this.alpha && view !== "候选图" ? base[p + 3] : s[p + 3];
+          p = i * 4;
+        let r = base[p],
+          g = base[p + 1],
+          b = base[p + 2],
+          a = base[p + 3],
+          id = 0;
+        const candidate = view === "候选图";
+        const mask =
+          view === "底图"
+            ? 0
+            : candidate
+              ? chosen
+                ? 1 << (chosen - 1)
+                : 0
+              : this.ids[i];
+        if (mask)
+          for (let index = 0; index < this.order.length; index++) {
+            const k = this.order[index];
+            if (!(mask & (1 << (k - 1)))) continue;
+            const layer = this.layers[k];
+            if (!candidate && (!layer.visible || !layer.opacity)) continue;
+            const sx = x - layer.x,
+              sy = y - layer.y;
+            if (sx < 0 || sy < 0 || sx >= this.w || sy >= this.h) continue;
+            const q = (sy * this.w + sx) * 4,
+              s = this.sources[k].rgba;
+            id = k;
+            if (candidate) {
+              r = s[q];
+              g = s[q + 1];
+              b = s[q + 2];
+              a = s[q + 3];
+              break;
+            }
+            const t = layer.opacity / 100;
+            r = blend(r, s[q], layer.mode, t);
+            g = blend(g, s[q + 1], layer.mode, t);
+            b = blend(b, s[q + 2], layer.mode, t);
+            if (!this.alpha) a = Math.round(a + (s[q + 3] - a) * t);
+          }
         if (view === "来源图" || view === "差异图") {
           const changed =
             a !== base[p + 3] ||
-            s[p] !== base[p] ||
-            s[p + 1] !== base[p + 1] ||
-            s[p + 2] !== base[p + 2];
+            r !== base[p] ||
+            g !== base[p + 1] ||
+            b !== base[p + 2];
           const c =
             view === "来源图" ? (id ? palette[id] : 0) : changed ? 0xf97360 : 0;
           if (c) {
@@ -161,9 +221,9 @@ export class Patches {
             out[p + 3] = base[p + 3];
           }
         } else {
-          out[p] = s[p];
-          out[p + 1] = s[p + 1];
-          out[p + 2] = s[p + 2];
+          out[p] = r;
+          out[p + 1] = g;
+          out[p + 2] = b;
           out[p + 3] = a;
         }
       }
@@ -178,10 +238,13 @@ export class Patches {
     let changed = 0;
     if (back.w !== this.w || back.h !== this.h) throw Error("尺寸校验失败");
     for (let i = 0; i < this.ids.length; i++) {
-      const s = this.sources[this.ids[i]].rgba;
       let diff = false;
       for (let k = i * 4; k < i * 4 + 4; k++) {
-        if (back.rgba[k] !== (k % 4 === 3 && this.alpha ? base[k] : s[k]))
+        if (
+          back.rgba[k] !== rgba[k] ||
+          ((!this.ids[i] || (this.alpha && k % 4 === 3)) &&
+            back.rgba[k] !== base[k])
+        )
           throw Error("像素回读校验失败，已停止导出。");
         if (back.rgba[k] !== base[k]) diff = true;
       }
@@ -189,4 +252,52 @@ export class Patches {
     }
     return { blob, changed, protected: this.ids.length - this.total };
   }
+}
+
+function blend(d: number, s: number, mode: Blend, t: number) {
+  const v =
+    mode === "正常"
+      ? s
+      : mode === "正片叠底"
+        ? (d * s) / 255
+        : 255 - ((255 - d) * (255 - s)) / 255;
+  return Math.round(d + (v - d) * t);
+}
+
+// Fixed-cost sampling. A poor or ambiguous match leaves the layer unchanged.
+export function align(base: Source, source: Source) {
+  const { w, h } = base,
+    limit = Math.min(16, Math.floor(Math.min(w, h) / 5));
+  if (limit < 1) return null;
+  const stepx = Math.max(1, Math.floor(w / 29)),
+    stepy = Math.max(1, Math.floor(h / 29));
+  function error(dx: number, dy: number) {
+    let sum = 0;
+    for (let y = limit; y < h - limit; y += stepy)
+      for (let x = limit; x < w - limit; x += stepx) {
+        const a = 4 * (y * w + x),
+          b = 4 * ((y - dy) * w + x - dx);
+        for (let c = 0; c < 4; c++)
+          sum += Math.abs(base.rgba[a + c] - source.rgba[b + c]);
+      }
+    return sum;
+  }
+  const start = error(0, 0);
+  if (!start) return null;
+  let best = start,
+    second = Infinity,
+    x = 0,
+    y = 0;
+  for (let j = -limit; j <= limit; j++)
+    for (let i = -limit; i <= limit; i++) {
+      if (!i && !j) continue;
+      const score = error(i, j);
+      if (score < best) {
+        second = best;
+        best = score;
+        x = i;
+        y = j;
+      } else if (score < second) second = score;
+    }
+  return best < 0.9 * start && best < 0.985 * second ? { x, y } : null;
 }

@@ -7,3 +7,7 @@ __pycache__/
 *.safetensors
 *.pth
 .ruff_cache/
+
+/ImageFusion.exe
+/WebView2Loader.dll
+/ImageFusion-Studio-*-Setup-x64.exe

@@ -31,11 +31,12 @@ jobs:
       - run: python -m playwright install chromium
       - run: python tests/ui_smoke.py
       - run: python tests/ui_pick.py
+      - run: python tests/ui_language.py
       - run: python tests/ui_restart.py
       - if: runner.os == 'Windows'
         run: |
           python -m pip install ziglang==0.13.0
-          python -m ziglang cc -target x86_64-windows-gnu -municode -Wl,--subsystem,windows -Os -s tools/launcher.c tools/launcher.rc -luser32 -o ImageFusion.exe
+          python tools/build_desktop.py
           python tools/package.py
           python tools/verify_release.py
         shell: cmd

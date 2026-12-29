@@ -12,7 +12,7 @@ def main():
     dest = ROOT / f"ImageFusion-Studio-{version}-source.zip"
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=7) as z:
         for pattern in GROUPS:
-            if pattern == "ImageFusion.exe":
+            if pattern in ("ImageFusion.exe", "WebView2Loader.dll"):
                 continue
             files = sorted(ROOT.glob(pattern))
             if not files:

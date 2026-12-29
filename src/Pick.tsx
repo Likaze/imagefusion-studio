@@ -1,3 +1,6 @@
+import { LayerControls } from "./LayerControls";
+import { readLayers } from "./layerFile";
+import { desktop } from "./desktop";
 import {
   useEffect,
   useLayoutEffect,
@@ -94,7 +97,11 @@ function Mini({ src }: { src: Source }) {
   return <canvas ref={ref} width="104" height="88" />;
 }
 export function Pick({ pair, close, save, get, recent }: Props) {
-  const { w, h } = pair.variant || pair.base;
+  const [size, resize] = useState<{ w: number; h: number }>(
+    pair.variant || pair.base,
+  );
+  const { w, h } = size;
+  const [fromDisk, imported] = useState(false);
   const dlg = useRef<HTMLDialogElement>(null),
     area = useRef<HTMLDivElement>(null),
     screen = useRef<HTMLCanvasElement>(null),
@@ -120,6 +127,11 @@ export function Pick({ pair, close, save, get, recent }: Props) {
     [ask, confirmExit] = useState(false);
   const [baseLabel, label] = useState("底图"),
     [, refresh] = useState(0);
+  const unsaved = !!(dirty && patch?.total);
+  useEffect(() => {
+    desktop?.postMessage(unsaved ? "dirty" : "clean");
+    return () => desktop?.postMessage("clean");
+  }, [unsaved]);
   const lastChoice = useRef(1);
   const pixels = useRef<ImageData | null>(null);
   const drag = useRef<{
@@ -276,6 +288,7 @@ export function Pick({ pair, close, save, get, recent }: Props) {
   function pick(i: number) {
     if (working || drag.current) return;
     if (i) lastChoice.current = i;
+    if (patch) patch.eraseLayer = false;
     choose(i);
     setView("合成图");
     moveTool(false);
@@ -300,6 +313,40 @@ export function Pick({ pair, close, save, get, recent }: Props) {
       work(false);
     }
   }
+  async function openFile(f: File) {
+    if (
+      working ||
+      (unsaved && !window.confirm("打开工程将替换当前局部取用画布。继续吗？"))
+    )
+      return;
+    work(true);
+    warn("");
+    say("");
+    try {
+      const next = await readLayers(f);
+      pixels.current = new ImageData(next.w, next.h);
+      resize({ w: next.w, h: next.h });
+      setPatch(next);
+      label("工程底图");
+      imported(true);
+      mark(false);
+      setLock(next.alpha);
+      setZoom(0);
+      dy([0, 0]);
+      pickAfterLoad(next.sources.length - 1);
+    } catch (e) {
+      errorMsg(e);
+    } finally {
+      work(false);
+    }
+  }
+  function pickAfterLoad(i: number) {
+    lastChoice.current = i || 1;
+    choose(i);
+    setView("合成图");
+    moveTool(false);
+    setHold(false);
+  }
   function exit() {
     if (working) return;
     if (dirty && patch?.total) {
@@ -315,7 +362,8 @@ export function Pick({ pair, close, save, get, recent }: Props) {
         ask ||
         drag.current ||
         e.repeat ||
-        e.target instanceof HTMLSelectElement
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLInputElement && e.target.type === "number")
       )
         return;
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") {
@@ -583,7 +631,9 @@ export function Pick({ pair, close, save, get, recent }: Props) {
                     {i
                       ? String.fromCharCode(64 + i) +
                         " · " +
-                        (i === 1 && pair.variant ? pair.title : "改图")
+                        (i === 1 && pair.variant && !fromDisk
+                          ? pair.title
+                          : "改图")
                       : "底图 · " + baseLabel}
                   </b>
                   <small>{s.name}</small>
@@ -591,6 +641,19 @@ export function Pick({ pair, close, save, get, recent }: Props) {
                 {sel === i && <Check />}
               </button>
             ))}
+            {patch && (
+              <LayerControls
+                p={patch}
+                sel={sel}
+                working={working}
+                change={() => {
+                  changed();
+                  draw();
+                }}
+                say={say}
+                open={openFile}
+              />
+            )}
             {recent.some(
               (x) => !patch?.sources.some((s) => s.name === x.file),
             ) &&

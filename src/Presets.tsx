@@ -5,6 +5,8 @@ import { styles, compose } from "./styles";
 import { defaults, type Tuning } from "./Workflow";
 
 export type Recipe = {
+  areas?: import("./Regions").Area[];
+  guide?: import("./Guidance").Guide;
   key: "anime" | "krea";
   draft: string;
   style: number;
@@ -28,6 +30,7 @@ type Props = {
   close: () => void;
 };
 function engine(r: Recipe) {
+  if (r.guide?.checkpoint) return r.guide.checkpoint;
   return r.key === "krea"
     ? "Krea 2 Turbo"
     : r.refine
@@ -53,6 +56,8 @@ function badge(r: Recipe) {
 function conflict(r: Recipe, p: Props) {
   if (r.key === "krea" && p.reference)
     return "Krea 只支持文生图。请先移除参考图，当前设置已保留。";
+  if ((r.guide?.control || r.guide?.adapter) && !p.reference)
+    return "请先导入参考图";
   if (p.masked && (r.refine || r.shape.join() !== p.current.shape.join()))
     return "此配方会改变当前选区。请先取消选区再使用。";
   if (r.refine && (p.reference?.w !== 512 || p.reference.h !== 512))
@@ -140,6 +145,44 @@ export function Presets(p: Props) {
       setPending(false);
     }
   }
+  const upload = useRef<HTMLInputElement>(null);
+  async function importPack(f: File) {
+    setPending(true);
+    warn("");
+    msg("");
+    try {
+      if (f.size > 524288) throw Error("工作流包超过 512 KiB");
+      const incoming: Item[] = await p.call(
+        "import-workflows",
+        JSON.parse(await f.text()),
+      );
+      setItems((old) => [...incoming, ...old]);
+      find("");
+      choose(incoming[0].id);
+      msg("已导入，核对后再套用配方");
+    } catch (e) {
+      warn((e as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+  function download() {
+    if (!selected) return;
+    const payload = {
+      format: "imagefusion.workflows/1",
+      workflows: [{ name: selected.name, recipe: selected.recipe }],
+    };
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(payload, null, 2)], {
+        type: "application/json",
+      }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "ImageFusion.workflow.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
   async function discard() {
     if (!selected || pending || !remove) return;
     setPending(true);
@@ -172,6 +215,34 @@ export function Presets(p: Props) {
         <button aria-label="关闭配方" onClick={p.close} disabled={pending}>
           <X />
         </button>
+      </div>
+      <div className="maintRow">
+        <input
+          type="file"
+          hidden
+          accept=".json"
+          ref={upload}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void importPack(f);
+            e.target.value = "";
+          }}
+        />
+        <button
+          className="tiny"
+          disabled={pending}
+          onClick={() => upload.current?.click()}
+        >
+          导入工作流
+        </button>
+        <button
+          className="tiny"
+          disabled={pending || !selected}
+          onClick={download}
+        >
+          导出工作流
+        </button>
+        <small>JSON · 含所选配方的提示词及模型文件名</small>
       </div>
       <div className="recipeSave">
         <div>
@@ -244,7 +315,7 @@ export function Presets(p: Props) {
                 >
                   {badge(it.recipe)}
                   <span>
-                    <b>{it.name}</b>
+                    <b data-raw="true">{it.name}</b>
                     <small>
                       {engine(it.recipe)} · {styleLabel(it.recipe)}
                     </small>

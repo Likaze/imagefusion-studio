@@ -186,6 +186,6 @@ class Release(unittest.TestCase):
 
     def test_version(self):
         self.assertEqual(
-            json.loads((ROOT / "package.json").read_text())["version"], "1.0.2"
+            json.loads((ROOT / "package.json").read_text())["version"], "2.0.1"
         )
-        self.assertIn("1,0,2,0", (ROOT / "tools/launcher.rc").read_text())
+        self.assertIn("2,0,1,0", (ROOT / "tools/launcher.rc").read_text())
