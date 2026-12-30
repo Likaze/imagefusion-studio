@@ -1,5 +1,6 @@
 """Krea reference flows with a local test image, no downloads or GPU calls."""
 from pathlib import Path
+from unittest.mock import patch
 import json, os, sys, tempfile, threading, zipfile
 from playwright.sync_api import sync_playwright, expect
 
@@ -8,7 +9,7 @@ sys.path.insert(0, str(ROOT / "engine"))
 import app, install, run
 
 
-def check(base):
+def check(base, compact):
     for mod in (app, install, run):
         mod.BASE = base
         mod.MODELS = base / "models"
@@ -69,8 +70,12 @@ def check(base):
         page.locator(".crop img").first.wait_for()
         expect(size).to_have_value("1920×1080")
         page.get_by_label("重绘强度", exact=True).press("ArrowLeft")
-        node, _ = export()
-        assert node["KSampler"]["denoise"] == 0.5 and "VAEEncode" in node
+        node, graph = export()
+        assert node["KSampler"]["denoise"] == 0.5
+        encoder = "VAEEncodeTiled" if compact else "VAEEncode"
+        latent = graph[str(node["KSampler"]["latent_image"][0])]
+        assert latent["class_type"] == encoder, (encoder, latent["class_type"])
+        assert node["VAEDecodeTiled"]["tile_size"] == (384 if compact else 512)
         assert node["ImageScale"]["width"] == 1920 and node["ImageScale"]["height"] == 1080
         page.locator(".advanced summary").click()
         expect(page.locator(".loraMix select")).to_have_count(5)
@@ -160,5 +165,7 @@ def check(base):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as td:
-        check(Path(td))
+    # Exercise both graphs independently of available RAM on the CI runner.
+    for compact in (False, True):
+        with tempfile.TemporaryDirectory() as td, patch.object(app, "compact_mode", return_value=compact):
+            check(Path(td), compact)
