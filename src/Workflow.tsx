@@ -19,6 +19,7 @@ import type { Layer } from "./recipe";
 export type Engine = "anime" | "fast" | "detail" | "krea";
 export type Tuning = {
   match?: number;
+  expand?: boolean;
   steps?: number;
   cfg?: number;
   sampler?: string;
@@ -76,6 +77,7 @@ const names: Record<string, string> = {
 };
 export function defaults(key: Engine, size: number, refine = false): Params {
   return {
+    expand: false,
     steps: refine ? 4 : key === "krea" ? 8 : size === 512 ? 12 : 24,
     match: 0.7,
     cfg: key === "krea" ? 1 : 5.5,
@@ -121,15 +123,15 @@ export function ModeChoice({
             }}
           >
             {p ? <SlidersHorizontal /> : <PenLine />}
-            {p ? "专业版" : "极简版"}
+            {p ? "专业版" : "普通版"}
             {pro === p && <Check />}
           </button>
         ))}
       </div>
       <p>
         {pro
-          ? "可调采样和增强参数，查看、导出工作流。"
-          : "保留创作与增强工具，收起工作流面板。"}
+          ? "节点画布 · 拖动排布、缩放和调参。"
+          : "经典布局 · 完整调参和工作流导出。"}
       </p>
       <small>切换保留当前设置和选区。下次启动沿用此模式。</small>
     </section>
@@ -220,6 +222,7 @@ const stageOf: Record<string, number> = {
   IPAdapterAdvanced: 2,
   ConditioningSetAreaPercentage: 1,
   ConditioningCombine: 1,
+  TextGenerateV2: 1,
   CLIPTextEncode: 1,
   TextEncodeQwenImageEditPlus: 1,
   FluxKontextMultiReferenceLatentMethod: 1,
@@ -619,8 +622,8 @@ export function WorkflowDialog({
           {(anime || krea) && (
             <Range
               title={data.refine ? "每块采样步数" : "采样步数"}
-              min={4}
-              max={data.refine ? 12 : 40}
+              min={krea ? 1 : 4}
+              max={krea ? Math.max(40,p.steps) : data.refine ? 12 : 40}
               value={p.steps}
               change={(v) => tune("steps", v)}
             />

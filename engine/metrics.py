@@ -26,7 +26,7 @@ class Meter:
         self.stop = threading.Event()
         self.start = time.monotonic()
         self.snapshot = dict(
-            version="2.0.5",
+            version="2.1.4",
             key=data["key"],
             started=int(time.time()),
             samples=0,
@@ -41,6 +41,17 @@ class Meter:
             if data.get("staged")
             else "text",
         )
+        # No filenames, local checkpoints, prompts or user-defined identifiers.
+        guide = data.get("guide") or {}
+        shape = data.get("shape")
+        if (isinstance(guide, dict) and not guide.get("checkpoint") and
+                isinstance(shape, list) and len(shape) == 2 and
+                all(type(n) is int for n in shape) and data["key"] in ("anime", "krea")):
+            variant = guide.get("variant", data["key"])
+            if variant in ("anime", "krea", "kreaInt8", "kreaFP8", "kreaFP8Plain", "kreaMX", "kreaBF16"):
+                self.snapshot.update(variant=variant, shape=shape, refs=len(data.get("staged") or []),
+                                     control=bool(guide.get("control")), adapter=bool(guide.get("adapter")),
+                                     styleRef=bool(guide.get("styleRef")))
         self.thread = None
 
     def sample(self):

@@ -5,9 +5,19 @@ import guidance
 from image_limits import MAX_STYLE_REFS
 
 
+def copies(data):
+    count = data.get("copies", 1)
+    if type(count) is not int or not 1 <= count <= 12 or (
+        count != 1 and (not (data.get("key") == "krea" or (data.get("key") == "anime" and "trials" in data)) or data.get("action") != "run")
+    ):
+        raise ValueError("每批可生成 1 到 12 张")
+    return count
+
+
 class Ticket:
     def __init__(self, data, staged):
         self.id = secrets.token_hex(8)
+        copies(data)
         self.data = data.copy()
         ids = data.get("staged", [])
         mask = data.get("mask")
@@ -31,7 +41,7 @@ class Ticket:
         self.result = {}
 
     def amount(self):
-        return 1 if self.data["key"] in ("krea", "anime") else max(1, len(self.data.get("staged", [])))
+        return copies(self.data) if self.data["key"] in ("krea", "anime") else max(1, len(self.data.get("staged", [])))
 
     def detail(self):
         info = dict(
@@ -77,7 +87,14 @@ class Queue:
             return
         completed = len(job.get("files", []))
         retry = job["state"] == "error" and completed < ticket.amount()
-        if retry and completed:
+        if retry and completed and ticket.data["key"] in ("anime", "krea"):
+            # References and masks belong to every remaining output.
+            ticket.data["copies"] = ticket.amount() - completed
+            if "trials" in ticket.data:
+                ticket.data["trials"]=ticket.data["trials"][completed:]
+            elif ticket.data.get("seed") is not None:
+                ticket.data["seed"] = (ticket.data["seed"] + completed) % 2**53
+        elif retry and completed:
             ids = ticket.data["staged"]
             for key in ids[:completed]:
                 try:

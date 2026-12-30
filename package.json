@@ -1,6 +1,6 @@
 {
   "name": "imagefusion-studio",
-  "version": "2.0.5",
+  "version": "2.1.4",
   "private": true,
   "license": "MIT",
   "scripts": {
@@ -8,6 +8,7 @@
     "test": "python -m unittest discover -s tests && node --test tests/prompt.cjs"
   },
   "dependencies": {
+    "@xyflow/react": "^13.1.0",
     "lucide-react": "^0.552.0",
     "onnxruntime-web": "1.22.0",
     "react": "^19.2.4",

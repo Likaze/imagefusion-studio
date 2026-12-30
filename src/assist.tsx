@@ -25,7 +25,7 @@ import {
 import {
   type Layer,
   type LibraryHints,
-  roles as commonRoles,
+  slots,
   weights,
   match,
   description,
@@ -66,9 +66,9 @@ export function Mixer({
   krea: boolean;
 }) {
   const [q, search] = useState("");
-  const roles = krea ? [...commonRoles, "叠加 4", "叠加 5"] : commonRoles;
+  const roles = slots(layers);
   const filtered = files.filter((x) =>
-    description(x, info).toLowerCase().includes(q.trim().toLowerCase()),
+    compatible(x, info, krea) && description(x, info).toLowerCase().includes(q.trim().toLowerCase()),
   );
   const selectedWords = new Set(
     draft.split(/[,，]/).map((x) => x.trim().toLowerCase()),
@@ -189,9 +189,9 @@ export function Mixer({
                 <input
                   type="range"
                   aria-label={r + "权重"}
-                  min={krea ? -2 : 0}
-                  max={krea ? 2 : 1}
-                  step={0.05}
+                  min={-2}
+                  max={2}
+                  step={0.01}
                   value={active.strength}
                   onChange={(e) => set(i, active.file, +e.target.value)}
                 />
@@ -199,7 +199,7 @@ export function Mixer({
             </div>
           );
         })}
-      {layers.reduce((a, l) => a + (l.role === "角色" ? 0 : l.strength), 0) >
+      {!krea && layers.reduce((a, l) => a + (l.role === "角色" ? 0 : l.strength), 0) >
         1.8 && (
         <p className="caution">
           风格叠加较强，如果出现偏色，先调低画风和光影权重。
@@ -418,7 +418,7 @@ function Pairing({
   const text = triggers ? activated : subject,
     final = compose(text, style, false, p.krea);
   const missing = mix.some((l) => !p.files.includes(l.file));
-  const roles = p.krea ? [...commonRoles, "叠加 4", "叠加 5"] : commonRoles;
+  const roles = slots(mix);
   const mismatch = mix.some((l) => !compatible(l.file, p.info, p.krea));
   const count = defaults.filter(
     (t) => !p.layers.find((x) => x.file === t.file),
@@ -489,7 +489,7 @@ function Pairing({
                   >
                     <option value="">不叠加</option>
                     {Array.from(
-                      new Set([...(file ? [file] : []), ...p.files]),
+                      new Set([...(file ? [file] : []), ...p.files.filter(f=>compatible(f,p.info,p.krea))]),
                     ).map((x) => (
                       <option
                         value={x}
@@ -514,9 +514,9 @@ function Pairing({
                   <div className="picklook amount">
                     <input
                       type="range"
-                      min={p.krea ? -2 : 0}
-                      max={p.krea ? 2 : 1}
-                      step={0.05}
+                      min={-2}
+                      max={2}
+                      step={0.01}
                       value={active.strength}
                       aria-label={"搭配" + r + "强度"}
                       onChange={(e) => change(i, file, +e.target.value)}

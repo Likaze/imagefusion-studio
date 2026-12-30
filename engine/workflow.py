@@ -75,7 +75,7 @@ def plan_graph(data, *, exporting=False, prefix="Mica-reference"):
             if node["class_type"] == "CLIPTextEncode":
                 node["inputs"]["text"] = ""
                 break
-            if node["class_type"] == "TextEncodeQwenImageEditPlus":
+            if node["class_type"] in ("TextGenerateV2", "TextEncodeQwenImageEditPlus"):
                 node["inputs"]["prompt"] = ""
                 break
     return nodes

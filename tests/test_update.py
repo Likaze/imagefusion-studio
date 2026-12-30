@@ -97,3 +97,63 @@ class DeleteWork(unittest.TestCase):
         app.remove_art(self.file.name, self.version)
         self.assertFalse(app.gallery())
         self.assertEqual(next((self.root / "trash").iterdir()).read_bytes(), b"original")
+
+    def test_index_and_favorites_across_pages(self):
+        with app.db() as c:
+            c.execute("UPDATE art SET info=?", (json.dumps(dict(key="krea", star=True, draft="Unique Portrait")),))
+            for i in range(250):
+                name = f"Mica_{i+100:05d}_.png"
+                (self.file.parent / name).touch()
+                c.execute("INSERT INTO art VALUES (?,?)", (name, '{"key":"anime"}'))
+        cursor = {}
+        seen = []
+        while True:
+            page = app.gallery_page(cursor)
+            self.assertLessEqual(len(page["items"]), 48)
+            seen.extend(x["file"] for x in page["items"])
+            if not page["before"]:
+                break
+            cursor["before"] = page["before"]
+        self.assertEqual(len(seen), 251)
+        self.assertEqual(len(set(seen)), 251)
+        self.assertEqual(seen[-1], self.file.name)
+        for args in ({"stars": True}, {"query": "unique PORTRAIT"}, {"query": self.file.name}):
+            self.assertEqual([x["file"] for x in app.gallery_page(args)["items"]], [self.file.name])
+
+    def test_recycle_survives_restart_and_preserves_metadata(self):
+        app.star(self.file.name)
+        before = app.gallery()[0]
+        token = app.remove_art(self.file.name, self.version)
+        app.prepare()
+        self.assertEqual(app.gallery_page({"trash": True})["items"][0]["token"], token)
+        self.file.write_bytes(b"some other work")
+        with self.assertRaises(ValueError):
+            app.restore_art(token)
+        self.assertEqual(self.file.read_bytes(), b"some other work")
+        self.file.unlink()
+        with patch.object(Path, "rename", side_effect=OSError("busy")):
+            with self.assertRaises(OSError):
+                app.restore_art(token)
+        self.assertFalse(app.gallery())
+        app.restore_art(token)
+        self.assertEqual(self.file.read_bytes(), b"original")
+        self.assertEqual(app.gallery()[0], before)
+        self.assertFalse(app.gallery_page({"trash": True})["items"])
+        with self.assertRaises(ValueError):
+            app.restore_art(token)
+
+    def test_ordered_input_archive(self):
+        import projects
+        files = [Path(__file__).resolve().parents[1] / "ui" / name for name in ("before.png", "after.png")]
+        def worker(key, cfg, inputs, tick, record):
+            record(self.file.name, {**cfg, "seed": 231})
+        with patch.object(app, "process", worker), patch.object(app, "job", {"id":"123", "state":"busy", "action":"run"}), patch.object(app, "room"):
+            app.batch(dict(key="krea", staged=[app.stage(f.read_bytes()) for f in files],
+                           guide=dict(styleRef=True)))
+        token = app.remove_art(self.file.name, self.version)
+        app.prepare()
+        app.restore_art(token)
+        with app.db() as c:
+            images = json.loads(c.execute("SELECT images FROM art_inputs WHERE file=?", (self.file.name,)).fetchone()[0])
+            self.assertEqual([projects.image(c, k) for k in images], [f.read_bytes() for f in files])
+        self.assertEqual(app.gallery()[0]["seed"], 231)

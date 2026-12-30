@@ -13,6 +13,30 @@ export function language(id: Language) {
 }
 const phrases = new Map<string, string[]>();
 const lexicon = `
+上一张已保存到作品，当前画布未改变|Previous result saved to Gallery. Current canvas unchanged.|前の結果を作品に保存しました。現在のキャンバスは変更されていません。
+回收站|Trash|ゴミ箱
+回收站为空|Trash is empty|ゴミ箱は空です
+恢复作品|Restore image|作品を復元
+作品已恢复|Image restored|作品を復元しました
+移到回收站后可恢复图片、参数和收藏。已导出的副本不受影响。|You can restore the image, settings and favorite from Trash. Exported copies stay intact.|ゴミ箱から画像、設定、お気に入りを復元できます。書き出したコピーは残ります。
+已移到回收站|Moved to Trash|ゴミ箱に移動しました
+撤销删除|Undo deletion|削除を取り消す
+可恢复本版本起删除的作品。旧版删除的图片仍在 data/trash。|Restore images deleted since this update. Older deletions are in data/trash.|このバージョン以降に削除した画像を復元できます。以前の画像は data/trash にあります。
+上一页|Previous page|前のページ
+下一页|Next page|次のページ
+正在读取…|Loading…|読み込み中…
+⇄ 横竖互换|⇄ Swap dimensions|⇄ 縦横を入れ替え
+拖动缩略图排序，点编号替换单张|Drag to reorder. Click a number to replace.|ドラッグで並べ替え、番号を押して差し替え
+替换这张参考图|Replace reference|参照画像を差し替え
+· 替换|· Replace|· 差替
+向前移动|Move earlier|前に移動
+缺少组件 ·|Missing ·|不足 ·
+同配置近期整卡峰值|Recent GPU peak for similar settings|類似設定の直近の GPU 全体ピーク
+确认插件信任|Review plugin trust|プラグインの信頼を確認
+查看参考控制|Reference controls|参照設定
+停止生成并释放显存|Stop and release VRAM|生成を停止して VRAM を解放
+停止当前生成并暂停队列以释放显存？未完成的进度会丢失，排队任务保留。|Stop this task and pause the queue to release VRAM? Unfinished progress is lost. Waiting jobs are kept.|生成を停止してキューを一時停止しますか？未完了の進捗は失われ、待機中のタスクは残ります。
+每次生成任务结束后，工作室自动关闭推理进程并释放显存。|The worker closes and releases VRAM after each task.|タスク終了後に推論プロセスが終了し VRAM を解放します。
 多图融合方式|Combine references|複数画像の合成方法
 平均 · 推荐|Average · Recommended|平均 · 推奨
 归一化平均|Normalized average|正規化平均
@@ -77,6 +101,8 @@ Turbo 使用固定引导，负面提示词不参与采样。|Turbo uses fixed gu
 下载画风参考 ·|Download style reference ·|画風参照をダウンロード ·
 叠加 4|Layer 4|レイヤー 4
 叠加 5|Layer 5|レイヤー 5
+叠加 6|Layer 6|レイヤー 6
+叠加 7|Layer 7|レイヤー 7
 增强|Enhance|高画質化
 创作|Create|生成
 模型|Models|モデル
@@ -103,7 +129,8 @@ Turbo 使用固定引导，负面提示词不参与采样。|Turbo uses fixed gu
 本地引擎|Local engine|ローカルエンジン
 已安装|Installed|インストール済み
 浏览器模式|Browser|ブラウザー
-极简版|Simple|シンプル
+普通版|Standard|標準
+叠加 8|Layer 8|レイヤー 8
 专业版|Pro|プロ
 界面模式|Interface|画面モード
 退出工作室|Exit studio|終了
@@ -241,8 +268,6 @@ Illustrious XL · 光辉|Illustrious XL|Illustrious XL
 本窗口确认使用|Enable in this window|このウィンドウで有効化
 删除作品|Delete image|作品を削除
 删除这张作品？|Delete this image?|この作品を削除しますか？
-图片将移到 data/trash，工程中将无法打开这张成图。已导出的副本不受影响。|Moves the image to data/trash. Projects will lose access to this result. Exported copies are kept.|画像は data/trash に移動し、プロジェクトから開けなくなります。書き出したコピーは残ります。
-已移到 data/trash|Moved to data/trash|data/trash に移動しました
 作品预览|Preview|プレビュー
 返回作品|Back to gallery|作品に戻る
 在新画布编辑|Edit on new canvas|新しいキャンバスで編集
@@ -315,7 +340,6 @@ Illustrious XL · 光辉|Illustrious XL|Illustrious XL
 保留创作与增强工具，收起工作流面板。|Keep image tools visible and hide workflow controls.|生成と拡大だけを表示し、詳細設定を隠します。
 切换保留当前设置和选区。下次启动沿用此模式。|Keeps your settings and mask. This mode is remembered.|設定と選択範囲を保持し、次回もこのモードを使用します。
 单次只运行一个任务。任务结束后关闭推理进程，释放资源。再次启动会需要一些时间。|Jobs run one at a time. The engine closes after each job to free memory. Restarting takes a moment.|処理は順番に実行します。完了後にエンジンを閉じるため、再起動に少し時間がかかります。
-在这里查看最近 250 张作品。点击图片继续编辑，文件夹内保留全部原始输出。|The last 250 images appear here. Click to edit. All outputs stay in the folder.|直近 250 件を表示。クリックして再編集できます。全作品はフォルダーに残ります。
 你的第一张作品将出现在这里|Your first image will appear here|最初の作品がここに表示されます
 去增强|Enhance an image|高画質化へ
 仅看收藏|Favorites only|お気に入りのみ

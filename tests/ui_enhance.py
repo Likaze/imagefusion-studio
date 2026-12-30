@@ -85,6 +85,7 @@ def check(base):
             resize = next(n["inputs"] for n in graph.values() if n["class_type"] == "ImageScale")
             assert (resize["width"], resize["height"]) == (4824, 5936)
         page.get_by_label("关闭工作流").click()
+        click("切到普通版")
         click("保真放大")
         page.locator(".flowLaunch").click()
         page.locator(".flowGroup").first.wait_for()

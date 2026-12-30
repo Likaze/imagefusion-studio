@@ -26,6 +26,56 @@ class MultiReference(unittest.TestCase):
         self.draft = config(key="krea", action="run", experimental=True,
                             guide={"styleRef":True}, inputSize=run.validate_png(self.raw))
 
+    def test_fixed_seed_lora_trials(self):
+        data=dict(self.draft, staged=[],guide={},copies=3,seed=71,
+                  layers=[dict(file=x+".safetensors",strength=.5) for x in "ab"],
+                  trials=[[.5,.5],[.5,.25],[.5,.7]])
+        ticket=render_queue.Ticket(data,app.staged)
+        self.addCleanup(ticket.release)
+        execute=Mock(side_effect=[f"Mica_{i:05d}_.png" for i in range(3)])
+        with patch.multiple(run,runtime_ready=lambda:True,room=Mock(),loras=lambda:["a.safetensors","b.safetensors"],
+                            verify=Mock(return_value=True),machine=lambda:dict(vram=0,ram=0),
+                            start_worker=Mock(return_value=(object(),7)),shutdown=Mock(),execute=execute):
+            app.batch(ticket.data,ticket)
+        self.assertEqual(execute.call_count,3)
+        for call,row in zip(execute.call_args_list,data["trials"]):
+            g=call.args[2]
+            self.assertEqual(types(g)["KSampler"]["seed"],71)
+            self.assertEqual([n["inputs"]["strength_model"] for n in g.values()
+                              if n["class_type"]=="LoraLoaderModelOnly"],row)
+
+    def test_krea_expand_and_batch(self):
+        data = dict(self.draft, staged=[app.stage(self.raw) for _ in range(2)],
+                    copies=3, tuning=dict(expand=True), seed=2**53-1)
+        t = render_queue.Ticket(data, app.staged)
+        self.addCleanup(t.release)
+        self.assertEqual(t.amount(), 3)
+        preview = workflow.plan_graph(dict(data, styleCount=2))
+        execute = Mock(side_effect=[f"Mica_{i:05d}_.png" for i in range(3)])
+        worker = Mock(return_value=(object(),7))
+        with patch.multiple(run, runtime_ready=lambda: True, room=Mock(), loras=lambda: [],
+                            verify=Mock(return_value=True), machine=lambda: dict(vram=0,ram=0),
+                            start_worker=worker, shutdown=Mock(),
+                            api=Mock(return_value=types(preview)), execute=execute):
+            app.batch(t.data, t)
+        worker.assert_called_once()
+        self.assertEqual(len(app.job["files"]), 3)
+        for call, seed in zip(execute.call_args_list,[2**53-1,0,1]):
+            g = call.args[2]
+            self.assertEqual(types(g)["KSampler"]["seed"],seed)
+            p = types(g)["TextEncodeQwenImageEditPlus"]["prompt"]
+            self.assertEqual(g[p[0]]["class_type"], "TextGenerateV2")
+        q = render_queue.Queue()
+        q.active = t
+        q.finish(dict(state="error", files=["one"], label="retry"))
+        q.control("retry", t.id)
+        self.assertEqual(t.amount(),2)
+        self.assertEqual(t.data["seed"],0)
+        self.assertEqual(len(t.inputs),2)
+        for bad in (True, 0, 13, 2.5):
+            with self.assertRaises(ValueError):
+                render_queue.copies(dict(data,copies=bad))
+
     def test_all_counts_are_one_job_with_ordered_conditioning(self):
         for count in range(1, 7):
             with self.subTest(count=count):

@@ -71,6 +71,17 @@ def check(base):
         expect(cards).to_have_count(0)
         assert not app.gallery()
         assert len(list((base / "trash").glob("*.png"))) == 2
+        click("撤销删除")
+        expect(cards).to_have_count(1)
+        page.reload()
+        click("作品")
+        click("回收站")
+        expect(cards).to_have_count(1)
+        cards.first.get_by_text("恢复作品").click()
+        expect(cards).to_have_count(0)
+        click("返回作品")
+        expect(cards).to_have_count(2)
+        assert len(app.gallery()) == 2
         assert not errors, errors
         browser.close()
         server.shutdown()

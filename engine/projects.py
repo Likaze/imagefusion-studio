@@ -22,7 +22,14 @@ def prepare(c):
     if "draft" not in {r[1] for r in c.execute("PRAGMA table_info(projects)")}:
         c.execute("ALTER TABLE projects ADD COLUMN draft INTEGER NOT NULL DEFAULT 0")
     # Cleanup only at startup, never between upload and commit in another window.
+    c.execute("""CREATE TABLE IF NOT EXISTS art_inputs(
+        file TEXT PRIMARY KEY, images TEXT NOT NULL, strokes TEXT NOT NULL)""")
     refs = set()
+    for (images,) in c.execute("SELECT images FROM art_inputs"):
+        try:
+            refs.update(json.loads(images))
+        except (TypeError, ValueError):
+            return
     for pair in c.execute("SELECT body,previous FROM projects"):
         for item in pair:
             if item:
@@ -67,7 +74,7 @@ def items(c, draft=False):
 def validate_slot(c, doc):
     if not isinstance(doc, dict):
         raise ValueError("工程格式不正确")
-    recipe = presets.normalize(doc.get("recipe"))
+    recipe = presets.normalize(doc.get("recipe"), project=True)
     ref, art, origin = doc.get("image"), doc.get("art"), doc.get("origin")
     for name in (art, origin):
         if name is not None and (
@@ -124,7 +131,7 @@ def validate_slot(c, doc):
         ):
             raise ValueError("笔迹过长或超出范围")
     guide = guidance.validate(
-        doc["recipe"].get("guide"), recipe["key"], ref, recipe["refine"]
+        doc["recipe"].get("guide"), recipe["key"], ref, recipe["refine"], project=True
     )
     if guide:
         recipe["guide"] = guide

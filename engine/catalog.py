@@ -1,6 +1,7 @@
 """Hints from optional local LoRA sidecars. No directory input from the network."""
 
 import json
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -66,11 +67,39 @@ def sizes(root: Path, names: list[str]) -> dict[str, int]:
     return out
 
 
+@lru_cache(maxsize=512)
+def embedded_base(path, size, modified):
+    # Cache by stat information. Read only the bounded safetensors header.
+    try:
+        with path.open("rb") as stream:
+            length = int.from_bytes(stream.read(8), "little")
+            if not 2 <= length <= min(size-8, 2**20):
+                return ""
+            meta = json.loads(stream.read(length)).get("__metadata__", {})
+            for key in ("ss_base_model_version", "modelspec.architecture", "ss_sd_model_name"):
+                value = meta.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()[:100]
+    except (AttributeError, ValueError, OSError, RecursionError):
+        pass
+    return ""
+
+
 def hints(root: Path, names: list[str]) -> dict:
     out = {}
     for name in names:
         path = root / name
         details = read_hint(path)
+        if not details.get("base") and not path.is_symlink():
+            try:
+                stat = path.stat()
+                base = embedded_base(path, stat.st_size, stat.st_mtime_ns)
+                if base:
+                    if not details:
+                        details = dict(title="", words=[], tags=[])
+                    details["base"] = base
+            except OSError:
+                pass
         if preview_file(path):
             if not details:
                 details = dict(title="", base="", words=[], tags=[])

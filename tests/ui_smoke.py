@@ -164,7 +164,7 @@ def smoke(base: Path):
             click("使用选区")
             page.locator(".paintPreview").wait_for()
             prompt = page.locator("textarea:visible").first.input_value()
-            assert prompt and not page.locator(".flowLaunch").count()
+            assert prompt and page.locator(".flowLaunch").count()==1
             model.select_option("krea")
             expect(page.locator(".paintPreview")).to_have_count(0)
             model.select_option("anime")
@@ -219,11 +219,11 @@ def smoke(base: Path):
                 assert all(run.validate_png(png) == [512, 512] for png in originals)
                 assert originals[0] != originals[1]
             click("应用设置")
-            change_mode("极简版")
-            assert not page.locator(".flowLaunch").count()
+            change_mode("普通版")
+            assert page.locator(".flowLaunch").count()==1
             assert page.locator(".paintPreview").is_visible()
             assert page.locator("textarea:visible").first.input_value() == prompt
-            assert page.locator(".taskHeading .tiny").is_visible()
+            assert page.locator(".taskHeading .flowLaunch.changed").is_visible()
             save_recipe("试画 13 步")
             click("配方")
             select_recipe("整图大画幅")
@@ -315,7 +315,7 @@ def smoke(base: Path):
                     == 0.65
                 )
             click("应用设置")
-            change_mode("极简版")
+            change_mode("普通版")
             assert tiles.is_checked()
             choice.select_option("1024×1024")
             assert tiles.is_checked()
@@ -354,10 +354,10 @@ def smoke(base: Path):
             page.reload()
             open_flow()
             page.keyboard.press("Escape")
-            change_mode("极简版")
+            change_mode("普通版")
             page.reload()
             page.locator(".taskHeading").wait_for()
-            assert not page.locator(".flowLaunch").count()
+            assert page.locator(".flowLaunch").count()==1
             click("创作")
             model.select_option("anime")
             choice.select_option("768×768")
@@ -430,7 +430,7 @@ def smoke(base: Path):
             select_recipe("实验配方")
             click("套用配方")
             expect(draft).to_have_value("harbour")
-            expect(page.locator("aside .bottom .primary")).to_have_text("确认使用 Krea")
+            expect(page.locator("aside .renderBottom .primary")).to_have_text("确认使用 Krea")
             expect(page.get_by_label("本次允许实验模型")).not_to_be_checked()
             click("撤销配方")
             expect(draft).to_have_value("rain")

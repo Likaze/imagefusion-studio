@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PY_URL = "https://www.python.org/ftp/python/3.13.15/python-3.13.15-embed-amd64.zip"
 PY_HASH = "d1f04d990aee1253d8569e8e5104e30fa9f5fa830899f14843448872d936a2cf"
-ZIP = ROOT / "ImageFusion-Studio-2.0.5-win64.zip"
+ZIP = ROOT / "ImageFusion-Studio-2.1.4-win64.zip"
 GROUPS = [
     "ImageFusion.exe",
     "WebView2Loader.dll",

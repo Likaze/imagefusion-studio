@@ -1,7 +1,10 @@
 """Run a private, short-lived ComfyUI worker. One job, one process, no shared queues."""
 
 import ctypes
+import tiles
+from image_limits import target
 import guidance
+import model_library
 import json
 import os
 import re
@@ -62,15 +65,19 @@ def machine():
             s = subprocess.check_output(
                 [
                     str(cmd),
-                    "--query-gpu=name,memory.total,memory.free",
+                    "--query-gpu=name,memory.total,memory.free,temperature.gpu,utilization.gpu",
                     "--format=csv,noheader,nounits",
                 ],
                 timeout=5,
                 creationflags=CREATE_FLAGS,
                 stderr=subprocess.DEVNULL,
             ).decode(errors="replace")
-            name, size, free = s.splitlines()[0].split(",")
+            name, size, free, temp, use = s.splitlines()[0].split(",")
             out.update(gpu=name, vram=int(size) * 1048576, vfree=int(free) * 1048576)
+            if temp.strip().isdigit():
+                out["temp"] = int(temp)
+            if use.strip().isdigit():
+                out["gpuLoad"] = int(use)
         except (IndexError, ValueError, subprocess.SubprocessError, OSError):
             pass
     return out
@@ -186,20 +193,71 @@ def engine_exited(proc):
 
 def read_history(proc, number, pid, tick):
     # Retry reads only. Reposting a job could generate multiple copies.
-    for attempt in range(3):
+    since = time.monotonic()
+    while True:
         try:
-            return api(number, "history/" + pid).get(pid)
+            return api(number, "history/" + pid, timeout=2).get(pid)
         except OSError as exc:
             if proc.poll() is not None:
                 raise engine_exited(proc) from exc
-            if attempt == 2:
-                raise ValueError("本地引擎没有响应，请在设置中检测运行环境。") from exc
-            tick("正在重新连接本地引擎", 0, 0)
-            time.sleep(0.35)
+            elapsed = int(time.monotonic()-since)
+            tick(f"引擎进程存活 · 心跳失联 {elapsed} 秒，正在重连，可取消", 0, 0)
+            time.sleep(.5)
+
+
+class ResourcePause(Exception):
+    pass
+
+
+class Monitor:
+    def __init__(self, tick):
+        self.start = time.monotonic()
+        self.sampled = -10
+        self.tick = tick
+        self.hw = {}
+
+    def update(self):
+        if time.monotonic() - self.sampled >= 4:
+            self.hw = machine()
+            self.sampled = time.monotonic()
+
+    def report(self, label, done, total):
+        self.update()
+        seconds = int(time.monotonic() - self.start)
+        tags = [label, f"{seconds//3600}:{seconds//60%60:02}:{seconds%60:02}"]
+        for key, free, name in [("vram","vfree","显存"),("ram","free","内存")]:
+            if self.hw.get(key):
+                tags.append(f"{name} {(self.hw[key]-self.hw[free])/2**30:.1f}/{self.hw[key]/2**30:.0f}G")
+        if "temp" in self.hw:
+            tags.append(f'{self.hw["temp"]}°C')
+        if "gpuLoad" in self.hw:
+            tags.append(f'GPU {self.hw["gpuLoad"]}%')
+        self.tick(" · ".join(tags), done, total)
+
+    def pressure(self, paused=False):
+        self.update()
+        h = self.hw
+        if h.get("temp", 0) >= (80 if paused else 85):
+            return "等待显卡降温"
+        floor = (2 if paused else 1) * 2**30
+        if (h.get("ram") and h["free"] < floor) or h.get("commitFree", 2**40) < floor:
+            return "等待可用内存恢复"
+        return ""
+
+    def wait(self, release, progress):
+        reason = self.pressure()
+        if reason:
+            release()
+        while reason:
+            progress("已暂停 · " + reason, 0, 0)
+            time.sleep(.5)
+            reason = self.pressure(True)
 
 
 def launch_options(number, rescue, compact):
     args = worker_cmd(number)
+    if model_library.external(BASE):
+        args += ["--extra-model-paths-config", str(BASE / model_library.EXTERNAL)]
     if compact or rescue:
         args += ["--disable-pinned-memory", "--disable-async-offload"]
         if not rescue:
@@ -265,8 +323,28 @@ def process(key, job, inputs, tick, record):
         raise ValueError("未找到所选 LoRA")
     room(1000000000)
     configs = []
-    for f in inputs:
+    job = dict(job)
+    count = job.pop("_copies", 1)
+    if type(count) is not int or not 1 <= count <= (12 if key == "krea" or (key == "anime" and "_trials" in job) else 1):
+        raise ValueError("出图数量无效")
+    trials = job.pop("_trials", None)
+    if trials is not None:
+        if (key not in ("anime", "krea") or not isinstance(trials,list) or len(trials)!=count
+            or not job.get("layers") or any(not isinstance(row,list) or len(row)!=len(job["layers"])
+            or any(type(x) not in (float,int) or not -2<=x<=2 for x in row) for row in trials)):
+            raise ValueError("无效的 LoRA 试画参数")
+        if job.get("seed") is None:
+            job["seed"]=secrets.randbits(43)
+    inputs = inputs * count
+    for i, f in enumerate(inputs):
         cfg = dict(job)
+        if count > 1 and cfg.get("seed") is not None:
+            if type(cfg["seed"]) is not int or not 0 <= cfg["seed"] < 2**53:
+                raise ValueError("种子超出范围")
+            if trials is None:
+                cfg["seed"] = (cfg["seed"] + i) % 2**53
+        if trials is not None:
+            cfg["layers"]=[dict(l,strength=v) for l,v in zip(job["layers"],trials[i])]
         if f:
             raw = f.read_bytes()
             cfg["inputSize"] = validate_png(raw)
@@ -277,7 +355,9 @@ def process(key, job, inputs, tick, record):
         graph(key, cfg, f.name if f else None)
         configs.append(cfg)
     stats = machine()
-    risk(key, stats)
+    monitor = Monitor(tick)
+    if key not in SCALES:
+        risk(key, stats)
     compact = compact_mode(stats)
     for spec in weights_for(key, guide):
         if not verify(spec, MODELS / spec["file"], tick):
@@ -293,9 +373,62 @@ def process(key, job, inputs, tick, record):
                 prefix = (f"{i + 1}/{len(inputs)} · " if len(inputs) > 1 else "") + (
                     "省显存重试 · " if rescue else "轻量 · " if compact else ""
                 )
-                tick(prefix + label, n, total)
+                monitor.report(prefix + label, n, total)
 
             room(200000000)
+
+            def release():
+                nonlocal proc
+                shutdown(proc)
+                proc = None
+
+            def render_tile(tile, progress, extent):
+                nonlocal proc, number, rescue
+                input_size = validate_png(tile.read_bytes())
+
+                def guarded_progress(label, done, total):
+                    progress(label, done, total)
+                    if monitor.pressure():
+                        raise ResourcePause()
+
+                while True:
+                    monitor.wait(release, progress)
+                    if proc is None:
+                        proc, number = start_worker(progress, rescue, True)
+                    params = dict(cfg, scale=1 if key=="detail" else 4, inputSize=input_size,
+                                  alpha=False, compact=True, rescue=rescue)
+                    workflow = graph(key, params, tile.name, tile_extent=extent)
+                    try:
+                        return execute(proc, number, workflow, guarded_progress)
+                    except ResourcePause:
+                        low_memory = monitor.pressure() == "等待可用内存恢复"
+                        # A running GPU kernel cannot be suspended safely. Keep the
+                        # committed tiles and resubmit just this crop after cooldown.
+                        release()
+                        rescue = True
+                        monitor.wait(release, progress)
+                        if low_memory:
+                            raise MemoryLimit("可用内存不足")
+                        continue
+                    except MemoryLimit:
+                        release()
+                        rescue = True
+                        raise
+
+            def run_blocks():
+                name, cache = tiles.enhance(key, f, cfg, job.get("seed"), render_tile,
+                                            MemoryLimit, report, lambda tick: monitor.wait(release, tick))
+                cfg["seconds"] = round(time.monotonic()-started,1)
+                record(name, cfg)
+                shutil.rmtree(cache, ignore_errors=True)
+
+            if key in SCALES:
+                monitor.wait(release, report)
+                w, h = target(key, cfg["inputSize"], cfg["scale"])
+                if w*h > 4_194_304 or max(w,h)>4096 or (cfg["scale"] >= 8 and max(w,h)>1024) or (key=="fast" and
+                        cfg["inputSize"][0]*cfg["inputSize"][1] > 2_097_152):
+                    run_blocks()
+                    continue
             while True:
                 if proc is None:
                     proc, number = (
@@ -303,7 +436,7 @@ def process(key, job, inputs, tick, record):
                         if "adapter" in guide
                         else start_worker(report, rescue, compact)
                     )
-                    if guide or key == "krea" and f:
+                    if guide or key == "krea" and (f or cfg.get("tuning", {}).get("expand")):
                         expected = {
                             n["class_type"]
                             for n in graph(key, cfg, f.name if f else None).values()
@@ -311,6 +444,8 @@ def process(key, job, inputs, tick, record):
                         unavailable = expected - set(
                             api(number, "object_info", timeout=40)
                         )
+                        if "TextGenerateV2" in unavailable:
+                            raise ValueError("当前引擎缺少提示词扩写节点 TextGenerateV2，请关闭「提示词增强」后重试，或更新引擎")
                         if unavailable:
                             raise ValueError(
                                 "当前引擎缺少节点 · " + ", ".join(sorted(unavailable))
@@ -325,13 +460,17 @@ def process(key, job, inputs, tick, record):
                 except MemoryLimit:
                     shutdown(proc)
                     proc = None
+                    if rescue and key in SCALES and max(w,h)>512:
+                        run_blocks()
+                        break
                     if rescue:
                         raise ValueError(
                             "省显存重试仍超限，请缩小图片。已保存完成的作品。"
                         )
                     rescue = True
                     report("释放显存，按原模型重试一次", 0, 0)
-                    risk(key, machine())
+                    if key not in SCALES:
+                        risk(key, machine())
     finally:
         shutdown(proc)
 
@@ -365,13 +504,16 @@ def execute(proc, number, g, tick):
             if proc.poll() is not None:
                 raise engine_exited(proc) from exc
             raise ValueError("任务提交失败，请在设置中检查本地引擎。") from exc
-        start = time.monotonic()
         last = 0
         stage = "正在处理"
         n = total = 0
         sampler_count = sum(item["class_type"] == "KSampler" for item in g.values())
         sampling = []
-        while time.monotonic() - start < 3600:
+        changed = time.monotonic()
+        previous = None
+        checked = 0
+        missing = 0
+        while True:
             if proc.poll() is not None:
                 raise engine_exited(proc)
             if ws:
@@ -414,12 +556,32 @@ def execute(proc, number, g, tick):
                         ws = None
             else:
                 time.sleep(0.7)
-            tick(f"{stage} · {int(time.monotonic() - start)} 秒", n, total)
+            if (stage,n,total) != previous:
+                changed = time.monotonic()
+                previous = stage,n,total
+            idle = int(time.monotonic() - changed)
+            label = f"{stage} {n}/{total}" if total else stage
+            if idle >= 120:
+                label += f" · 引擎在线，{idle//60} 分钟无进度"
+            tick(label,n,total)
             if time.monotonic() - last < 0.6:
                 continue
             last = time.monotonic()
             r = read_history(proc, number, pid, tick)
             if not r:
+                # A live API with no matching queue entry or history may have
+                # restarted. Confirm twice to tolerate the completion race.
+                if idle >= 120 and last - checked >= 15:
+                    checked = last
+                    try:
+                        state = api(number, "queue", timeout=2)
+                        running = state["queue_running"] + state["queue_pending"]
+                        found = any(len(row)>1 and row[1]==pid for row in running)
+                        missing = 0 if found else missing+1
+                    except (OSError, KeyError, ValueError, TypeError):
+                        missing = 0
+                    if missing >= 2 and not read_history(proc, number, pid, tick):
+                        raise ValueError("本地引擎已丢失当前任务，请重试。已完成的分块会自动复用。")
                 continue
             if r["status"]["status_str"] != "success":
                 info = next(
@@ -467,7 +629,6 @@ def execute(proc, number, g, tick):
             ):
                 raise ValueError("未找到有效的推理结果")
             return name
-        raise ValueError("推理超时")
     finally:
         if ws:
             ws.close(timeout=0.5)

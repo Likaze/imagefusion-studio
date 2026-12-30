@@ -16,6 +16,7 @@ import time
 import traceback
 import uuid
 import desktop
+import lora_store
 from image_limits import MAX_STYLE_REFS, PNG_BYTES
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,6 +30,7 @@ import render_queue
 import presets
 import projects
 import guidance
+import model_library
 import workflow
 from catalog import hints, preview_bytes, sizes
 from graph import PACKS, validate_tuning
@@ -123,19 +125,59 @@ def remove_art(name, version):
                 stat = source.stat()
                 if version != f"{stat.st_mtime_ns}-{stat.st_size}":
                     raise ValueError("作品已变化，请刷新后重试")
-                if not c.execute("DELETE FROM art WHERE file=?", (name,)).rowcount:
+                token = uuid.uuid4().hex
+                if not c.execute(
+                    "INSERT INTO trash_art SELECT ?,file,info,? FROM art WHERE file=?",
+                    (token, version, name)
+                ).rowcount:
                     raise ValueError("作品已不存在")
+                c.execute("DELETE FROM art WHERE file=?", (name,))
                 if not name.startswith("Mica_mix_"):
                     # Avoid reusing deleted output IDs still held by older projects.
                     c.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
                               ("removed/" + name, "1"))
                 trash.mkdir(exist_ok=True)
-                dest = trash / (uuid.uuid4().hex + "-" + name)
+                dest = trash / (token + "-" + name)
+                if dest.exists() or not guidance.plain(dest, BASE):
+                    raise ValueError("回收站文件名冲突")
                 source.rename(dest)
                 moved = dest
+            return token
         except Exception:
             if moved and not source.exists():
                 moved.rename(source)
+            raise
+
+
+def restore_art(token):
+    if not isinstance(token, str) or not re.fullmatch("[a-f0-9]{32}", token):
+        raise ValueError("请重新选择作品")
+    with lock:
+        if job["state"] == "busy":
+            raise ValueError("请等当前任务完成后再恢复")
+        moved = False
+        try:
+            with db() as c:
+                c.execute("BEGIN IMMEDIATE")
+                row = c.execute("SELECT file,info,version FROM trash_art WHERE token=?", (token,)).fetchone()
+                if not row or not re.fullmatch(ARTNAME, row[0]):
+                    raise ValueError("该作品已恢复或不存在")
+                name, raw, version = row
+                src = BASE / "trash" / (token + "-" + name)
+                dest = BASE / "output" / name
+                if not guidance.plain(src, BASE) or not guidance.plain(dest, BASE) or dest.exists():
+                    raise ValueError("请检查目录或移走同名图片")
+                stat = src.stat()
+                if not src.is_file() or version != f"{stat.st_mtime_ns}-{stat.st_size}":
+                    raise ValueError("回收站中的图片已变化")
+                c.execute("INSERT INTO art VALUES (?,?)", (name, raw))
+                c.execute("DELETE FROM trash_art WHERE token=?", (token,))
+                c.execute("DELETE FROM settings WHERE key=?", ("removed/" + name,))
+                src.rename(dest)
+                moved = True
+        except Exception:
+            if moved and not src.exists():
+                dest.rename(src)
             raise
 
 
@@ -208,6 +250,10 @@ def batch(data, ticket=None):
         )
         if k in data
     }
+    if data["key"] in ("anime", "krea"):
+        cfg["_copies"] = render_queue.copies(data)
+        if "trials" in data:
+            cfg["_trials"] = data["trials"]
     cfg["group"] = job["id"]
     if data.get("allowAdapter") is True:
         cfg["_allowAdapter"] = True
@@ -233,6 +279,25 @@ def batch(data, ticket=None):
             c.execute(
                 "INSERT OR REPLACE INTO art VALUES (?,?)", (name, json.dumps(info))
             )
+            c.execute("DELETE FROM art_inputs WHERE file=?", (name,))
+            if paths and data["key"] in ("anime", "krea"):
+                # Keep the actual ordered model inputs alongside their result. Use
+                # the same content-addressed PNG store as editable projects.
+                c.execute("SAVEPOINT input_copy")
+                try:
+                    images = [projects.upload(c, path.read_bytes()) for path in paths]
+                    strokes = data.get("strokes", []) if mask else []
+                    if strokes:
+                        projects.validate_slot(c, dict(
+                            recipe=dict(key=data["key"], shape=data["shape"]),
+                            image=images[0], strokes=strokes))
+                    c.execute("INSERT INTO art_inputs VALUES (?,?,?)",
+                              (name, json.dumps(images), json.dumps(strokes)))
+                    c.execute("RELEASE input_copy")
+                except (ValueError, OSError, TypeError, sqlite3.Error):
+                    # An attachment failure must not discard an already rendered PNG.
+                    c.execute("ROLLBACK TO input_copy")
+                    c.execute("RELEASE input_copy")
         with lock:
             job["files"] = [*job.get("files", []), name]
 
@@ -281,6 +346,9 @@ def prepare():
         conn.execute(
             "CREATE TABLE IF NOT EXISTS art (file TEXT PRIMARY KEY, info TEXT)"
         )
+        conn.execute("""CREATE TABLE IF NOT EXISTS trash_art (
+            token TEXT PRIMARY KEY, file TEXT UNIQUE NOT NULL, info TEXT NOT NULL,
+            version TEXT NOT NULL)""")
         presets.prepare(conn)
         projects.prepare(conn)
         conn.execute(
@@ -291,32 +359,58 @@ def prepare():
         (MODELS / folder).mkdir(exist_ok=True, parents=True)
 
 
-def gallery(limit=True):
-    results = []
+def gallery_page(data, count=48):
+    cursor = data.get("before", 2**63 - 1)
+    query = data.get("query", "")
+    trash = data.get("trash") is True
+    if type(cursor) is not int or not 0 < cursor < 2**63 or not isinstance(query, str) or len(query) > 2400:
+        raise ValueError("作品查询参数无效")
+    query = query.strip().casefold()
+    sql = ("SELECT rowid,file,info,token FROM trash_art" if trash else
+           "SELECT rowid,file,info,NULL FROM art")
+    rows = []
     with db() as conn:
-        for name, raw in conn.execute("SELECT file,info FROM art ORDER BY rowid DESC"):
+        for idx, name, raw, token in conn.execute(sql + " WHERE rowid < ? ORDER BY rowid DESC", (cursor,)):
             if not isinstance(name, str) or not re.fullmatch(ARTNAME, name):
                 continue
-            path = BASE / "output" / name
+            if trash and not re.fullmatch("[a-f0-9]{32}", token):
+                continue
             try:
-                if path.is_symlink() or not path.is_file():
-                    continue
                 info = json.loads(raw)
                 if not isinstance(info, dict) or info.get("key") not in (*PACKS, "mix"):
                     continue
+                if data.get("stars") and not info.get("star"):
+                    continue
+                if query:
+                    key = info["key"]
+                    label = "局部合成" if key == "mix" else PACKS[key]["title"]
+                    guide = info.get("guide") or {}
+                    fields = [name, label, key, info.get("prompt"), info.get("draft"),
+                              guide.get("variant"), guide.get("checkpoint"), info.get("seed"),
+                              "分块精修" if info.get("refine") else "",
+                              "局部重绘" if info.get("masked") else "",
+                              "光辉 SDXL" if key == "anime" else ""]
+                    if query not in " ".join(str(x) for x in fields if x is not None).casefold():
+                        continue
+                path = BASE / "trash" / (token + "-" + name) if trash else BASE / "output" / name
+                if not guidance.plain(path, BASE) or not path.is_file():
+                    continue
                 stat = path.stat()
-                results.append(
-                    dict(
-                        info,
-                        file=name,
-                        previewVersion=f"{stat.st_mtime_ns}-{stat.st_size}",
-                    )
-                )
-            except (OSError, ValueError, TypeError, RecursionError):
+                if count and len(rows) == count:
+                    return dict(items=rows, before=last)
+                last = idx
+                entry = dict(info, file=name, previewVersion=f"{stat.st_mtime_ns}-{stat.st_size}")
+                if trash:
+                    entry["token"] = token
+                rows.append(entry)
+            except (OSError, ValueError, TypeError, AttributeError):
                 continue
-            if limit and len(results) >= 250:
-                break
-    return results
+    return dict(items=rows, before=None)
+
+
+def gallery(limit=True):
+    # Status and quick-pick need recent images only. The gallery uses a separate cursor.
+    return gallery_page({}, 24 if limit else None)["items"]
 
 
 def activity():
@@ -436,6 +530,17 @@ def schedule():
     worker.start()
 
 
+def release_vram(identifier):
+    # Pause and cancel together so finishing this job cannot start the next worker.
+    with lock:
+        if (not identifier or job.get("id") != identifier or job.get("state") != "busy"
+                or job.get("action") != "run"):
+            raise ValueError("任务已变化，请刷新队列")
+        queue.control("pause", None)
+        stop.set()
+        return snapshot()
+
+
 def control(data):
     with lock:
         queue.control(data.get("op"), data.get("id"))
@@ -494,6 +599,7 @@ def begin(data):
             validate_tuning(
                 data["key"], data.get("tuning", {}), data.get("refine", False)
             )
+        render_queue.copies(data)
         queue.available()
         if data["action"] != "run":
             if data.get("staged") or data.get("mask") or data.get("image"):
@@ -612,6 +718,14 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         if not post:
+            if path == "lora-store":
+                return self.send(lora_store.catalog(MODELS))
+            if path == "anime-score":
+                spec=lora_store.PACKS["score"]
+                src=MODELS / spec["file"]
+                if not verify(spec,src,lambda *_:None):
+                    raise ValueError("请先下载美学评分模型")
+                return self.send(src.read_bytes(),"application/octet-stream")
             if path in ("tagger/tags", "tagger/net"):
                 f = TAGGER["files"][int(path == "tagger/tags")]
                 src = MODELS / f["file"]
@@ -653,6 +767,11 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c:
                     content = projects.image(c, path.split("/")[1])
                 return self.send(content, "image/png")
+            if re.fullmatch("trash/[0-9a-f]{32}-" + ARTNAME, path) and guidance.plain(BASE / path, BASE):
+                with (BASE / path).open("rb") as image:
+                    self.response_headers("image/png", os.fstat(image.fileno()).st_size)
+                    shutil.copyfileobj(image, self.wfile)
+                return
             if path == "presets":
                 with db() as c:
                     items = presets.list_all(c)
@@ -671,10 +790,23 @@ class Handler(BaseHTTPRequestHandler):
                 return
         else:
             size = int(self.headers.get("Content-Length", "0"))
+            if path == "checkpoint-import":
+                from urllib.parse import unquote
+                name = unquote(self.headers.get("X-File",""))
+                if not guidance.valid(name) or size < 10 or name.casefold() == Path(PACKS["anime"]["files"][0]["file"]).name.casefold():
+                    raise ValueError("请使用不同于内置模型的有效 .safetensors 文件名")
+                room(size + 200000000)
+                return self.send(model_library.receive(MODELS/"checkpoints",name,self.rfile,size,self.headers.get("X-Confirmed")=="1"))
+            if path == "lora-import":
+                from urllib.parse import unquote
+                return self.send(lora_store.receive(MODELS,self.rfile,size,unquote(self.headers["X-File"])))
             limit = PNG_BYTES if path in {"stage", "project-image", "composite"} else 26000000
             if size < 0 or size > limit:
                 raise ValueError("图片过大，请压缩后再试")
             raw = self.rfile.read(size)
+            if path == "checkpoint-inspect":
+                kind,reason = model_library.inspect_header(raw,int(self.headers.get("X-Size","0")))
+                return self.send(dict(kind=kind,reason=reason))
             if path == "composite":
                 with lock:
                     if job["state"] == "busy":
@@ -691,6 +823,14 @@ class Handler(BaseHTTPRequestHandler):
                     digest = projects.upload(c, raw)
                 return self.send({"id": digest})
             data = json.loads(raw)
+            if path == "checkpoint-directory":
+                with lock:
+                    if job["state"]=="busy" or queue.waiting:
+                        raise ValueError("请等待任务完成后再更换目录")
+                    model_library.connect(BASE,data["path"])
+                return self.send({"ok":True})
+            if path == "lora-get":
+                return self.send(lora_store.fetch(MODELS,data["name"]))
             if path == "projects":
                 with db() as c:
                     answer = projects.action(c, data)
@@ -739,8 +879,18 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     theme.unlink(missing_ok=True)
                 return self.send({})
+            if path == "gallery":
+                return self.send(gallery_page(data))
+            if path == "art-inputs":
+                with db() as c:
+                    row = c.execute("SELECT images,strokes FROM art_inputs JOIN art USING(file) WHERE file=?",
+                                    (data.get("file"),)).fetchone()
+                return self.send(dict(images=json.loads(row[0]), strokes=json.loads(row[1])) if row else {})
             if path == "remove-art":
-                remove_art(data.get("file"), data.get("version"))
+                token = remove_art(data.get("file"), data.get("version"))
+                return self.send(dict(token=token))
+            if path == "restore-art":
+                restore_art(data.get("token"))
                 return self.send({})
             if path == "star":
                 return self.send({"star": star(data["file"])})
@@ -754,6 +904,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(begin(data))
             if path == "queue":
                 return self.send(control(data))
+            if path == "release-vram":
+                return self.send(release_vram(data.get("id")))
             if path == "cancel":
                 with lock:
                     if data.get("id") == job.get("id"):
@@ -775,11 +927,11 @@ class Handler(BaseHTTPRequestHandler):
                 with lock:
                     queue.closing = True
                     stop.set()
+                self.send({})
                 if windows:
                     windows.close()
                 else:
                     threading.Thread(target=self.server.shutdown).start()
-                self.send({})
                 return
         return self.send({}, code=404)
 

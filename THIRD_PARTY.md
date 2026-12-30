@@ -29,3 +29,12 @@ The application source is MIT licensed. Third-party terms apply independently.
 - Optional SDXL reference controls can use user-provided ControlNet weights and https://github.com/cubiq/ComfyUI_IPAdapter_plus. The custom node and its weights are installed separately by the user.
 
 - The optional Windows installer uses NSIS 3.11 (NSIS contributors). See https://nsis.sourceforge.io/License .
+
+## 节点界面和可选模型
+
+- [React Flow](https://github.com/xyflow/xyflow) 与运行时依赖的许可文本见 licenses/xyflow.txt。
+- [Krea 2 LoRAs](https://huggingface.co/collections/krea/krea-2-loras) 由用户选择后从官方仓库下载，适用 Krea 2 Community License。各模型卡列有触发词。下载元数据见 engine/lora_store.py。
+- [skytnt/anime-aesthetic](https://huggingface.co/skytnt/anime-aesthetic) 由用户选择后下载。作者页面未标明许可，使用前请核对权限，尤其是商用或再分发。[官方演示](https://huggingface.co/spaces/skytnt/anime-aesthetic-predict/blob/main/app.py) 给出了输入处理方法。
+- 不随软件分发这些权重，不向评分服务上传图片。下载模型时会连接 Hugging Face。
+
+- [JujoHotaru SDXL LoRA](https://huggingface.co/JujoHotaru/lora/blob/main/sdxl/README.md) 按需下载 Darkness v2、Face Light Up v2 和 Anti 2.5D v1，适用作者仓库的使用条款。

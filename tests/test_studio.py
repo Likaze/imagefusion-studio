@@ -138,8 +138,10 @@ class Pipeline(unittest.TestCase):
 
     def test_preserve_completed(self):
         self.execute.side_effect = ["first", run.MemoryLimit(), run.MemoryLimit()]
-        with self.assertRaises(ValueError):
-            self.perform(3)
+        with patch.object(run.tiles, "enhance", side_effect=ValueError("tile failed")) as fallback:
+            with self.assertRaisesRegex(ValueError, "tile failed"):
+                self.perform(3)
+            fallback.assert_called_once()
         self.assertEqual([c[0] for c in self.calls], ["first"])
         self.assertEqual(self.start_worker.call_count, 2)
         self.assertEqual(self.execute.call_count, 3)

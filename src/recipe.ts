@@ -11,6 +11,11 @@ export type LibraryHints = Record<
 >;
 export type Layer = { file: string; role: string; strength: number };
 export const roles = ["角色", "画风", "光影"];
+export const kreaRoles = [...roles, "叠加 4", "叠加 5", "叠加 6", "叠加 7", "叠加 8"];
+export function slots(layers:Layer[]){
+  const n=Math.max(8,...layers.map(l=>Number(l.role.split(" ")[1])||0));
+  return Array.from({length: Math.min(n,64)},(_,i)=>kreaRoles[i]||"叠加 "+(i+1));
+}
 export const weights = [0.85, 0.4, 0.25];
 const hints = [
   "sunflower|aurora|backlight|向日葵|逆光",
@@ -44,10 +49,10 @@ export function description(file: string, info: LibraryHints) {
   return [file, d?.title, d?.effect, ...(d?.tags || []), ...(d?.words || [])].join(" ");
 }
 export function compatible(file: string, info: LibraryHints, krea: boolean) {
-  const family = info[file]?.base || file;
+  const family = [info[file]?.base, file].join(" ");
   return krea
-    ? !/illustrious|sd[ _-]?xl|光辉|pony|sd 1\.|flux/i.test(family)
-    : !/krea[ _-]?2|sd 1\.|flux/i.test(family);
+    ? !/illustrious|sd[ _-]?xl|stable-diffusion-xl|光辉|pony|sd[ _-]?1\.|flux/i.test(family)
+    : !/krea[ _-]?2|nijisis|sd[ _-]?1\.|flux/i.test(family);
 }
 export function match(file: string, info: LibraryHints, look: number) {
   return (
@@ -100,7 +105,7 @@ export function propose(
   }
   for (const [i, v] of best)
     result.push({ role: roles[i], strength: weights[i], file: v.file });
-  const order = krea ? [...roles, "叠加 4", "叠加 5"] : roles;
+  const order = slots(result);
   return result.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
 }
 export function withTriggers(

@@ -149,3 +149,19 @@ class Projects(unittest.TestCase):
         self.do(promote=dict(id=key, rev=2))
         self.assertFalse(projects.items(self.c, True))
         self.assertEqual(len(projects.items(self.c)), 1)
+
+    def test_adapter_without_encoder_only_in_project(self):
+        import guidance, presets
+        guide = dict(adapter="ip.safetensors")
+        recipe = dict(self.recipe, guide=guide)
+        doc = dict(recipe=recipe, image=projects.upload(self.c, b"reference"))
+        self.c.commit()
+        key = self.do(op="draft", doc=doc)["id"]
+        opened = self.do(op="open", id=key)["doc"]
+        self.assertEqual(opened["recipe"]["guide"]["adapter"], guide["adapter"])
+        with self.assertRaises(ValueError):
+            presets.normalize(recipe)
+        with self.assertRaises(ValueError):
+            guidance.validate(guide, "anime", True, False)
+        with self.assertRaises(ValueError):
+            self.do(doc=dict(doc, recipe=dict(recipe, guide=dict(adapter="../bad.safetensors"))))

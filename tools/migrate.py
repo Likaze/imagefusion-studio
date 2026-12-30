@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRS = ("models", "output", "downloads", "runtime")
+DIRS = ("models", "output", "downloads", "runtime", "trash")
 FLAGS = ("mode.pro", "theme.dark")
 
 

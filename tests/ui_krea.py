@@ -16,7 +16,7 @@ def check(base, compact):
     install.CACHE = base / "downloads"
     app.prepare()
     (base / "mode.pro").touch()
-    for i in range(5):
+    for i in range(8):
         (app.MODELS / "loras" / f"krea2_{i}.safetensors").write_bytes(b"fixture")
     with (
         app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler) as server,
@@ -40,6 +40,10 @@ def check(base, compact):
             page.locator(".flowGroup").first.wait_for()
             with page.expect_download() as d:
                 click("导出工作流")
+            if d.value.suggested_filename.endswith(".json"):
+                graph = json.loads(d.value.path().read_bytes())
+                page.get_by_label("关闭工作流").click()
+                return {n["class_type"]:n["inputs"] for n in graph.values()}, graph
             with zipfile.ZipFile(d.value.path()) as z:
                 graph = json.loads(z.read(next(f for f in z.namelist() if f.endswith(".json"))))
                 nodes = {n["class_type"]:n["inputs"] for n in graph.values()}
@@ -51,9 +55,57 @@ def check(base, compact):
             page.get_by_label("关闭工作流").click()
             return nodes, graph
 
+        click("创作")
+        expect(page.locator(".stepCard")).to_have_count(3)
+        click("LoRA 库")
+        expect(page.locator(".rackDialog a")).to_have_count(9)
+        page.locator(".rackDialog").get_by_text("选用",exact=True).first.click()
+        page.locator(".rackDialog").get_by_text("完成").click()
+        expect(page.locator(".track")).to_have_count(1)
+        click("切到普通版")
+        expect(page.locator("aside .track")).to_have_count(1)
+        page.get_by_title("移出组合").click()
         picker = page.locator("#drawing-model")
         expect(picker).to_have_value("krea")
         page.locator("#mica-prompt").fill("watercolor cat")
+        page.get_by_label("提示词增强", exact=True).check()
+        page.get_by_label("出图数量").select_option("3")
+        nodes, graph = export()
+        assert graph[nodes["CLIPTextEncode"]["text"][0]]["class_type"] == "TextGenerateV2"
+        page.get_by_label("提示词增强", exact=True).uncheck()
+        page.get_by_label("出图数量").select_option("1")
+        click("二次元 LoRA 组合")
+        expect(page.get_by_text("套用组合",exact=True)).to_be_disabled()
+        for i, element in enumerate(page.locator(".animeMix label select").all()):
+            element.select_option(index=i+1)
+        click("套用组合")
+        _, graph = export()
+        assert len([n for n in graph.values() if n["class_type"].startswith("LoraLoader")]) == 4
+        for title, weights in [("白垩光", [.4,.4,.4,.5,.55,.6]),
+                               ("极光旧梦", [.45,.6,.4,.3,.35,.08]),
+                               ("光影插画", [.35,.2,.45,.15,.35,.55,.45])]:
+            page.get_by_label("选择组合").select_option(label=title)
+            for i, element in enumerate(page.locator(".animeMix label select").all()):
+                element.select_option(index=i+1)
+            click("套用组合")
+            _, graph = export()
+            assert [n["inputs"]["strength_model"] for n in graph.values()
+                    if n["class_type"]=="LoraLoaderModelOnly"] == weights
+        page.locator(".animeMix summary").click()
+        tracks=page.locator(".track")
+        tracks.last.get_by_title("锁定").click()
+        for _ in range(2):
+            page.locator(".rackButtons button").first.click()
+        tracks.first.get_by_text("停用",exact=True).click()
+        _, graph=export()
+        assert [n["inputs"]["strength_model"] for n in graph.values()
+                if n["class_type"]=="LoraLoaderModelOnly"] == [.1,.23,.08,.18,.28,.45]
+        tracks.first.get_by_text("启用",exact=True).click()
+        expect(tracks.first.locator("output")).to_have_text("0.18")
+        click("还原整组")
+        _, graph=export()
+        assert [n["inputs"]["strength_model"] for n in graph.values()
+                if n["class_type"]=="LoraLoaderModelOnly"] == weights
         click("自定义尺寸")
         width = page.get_by_label("宽度 (px)", exact=True)
         width.fill("1206")
@@ -69,17 +121,17 @@ def check(base, compact):
         pick.value.set_files(ROOT / "ui/before.png")
         page.locator(".crop img").first.wait_for()
         expect(size).to_have_value("1920×1080")
-        page.get_by_label("重绘强度", exact=True).press("ArrowLeft")
+        click("保构图精修 · 35%")
         node, graph = export()
-        assert node["KSampler"]["denoise"] == 0.5
+        assert node["KSampler"]["denoise"] == 0.35
         encoder = "VAEEncodeTiled" if compact else "VAEEncode"
         latent = graph[str(node["KSampler"]["latent_image"][0])]
         assert latent["class_type"] == encoder, (encoder, latent["class_type"])
         assert node["VAEDecodeTiled"]["tile_size"] == (384 if compact else 512)
         assert node["ImageScale"]["width"] == 1920 and node["ImageScale"]["height"] == 1080
         page.locator(".advanced summary").click()
-        expect(page.locator(".loraMix select")).to_have_count(5)
-        for i in range(5):
+        expect(page.locator(".loraMix select")).to_have_count(8)
+        for i in range(8):
             page.locator(".loraMix select").nth(i).select_option(f"krea2_{i}.safetensors")
         page.locator(".advanced summary").click()
         picker.select_option("kreaInt8")
@@ -92,7 +144,7 @@ def check(base, compact):
         node, graph = export()
         assert "int8_convrot" in node["UNETLoader"]["unet_name"]
         assert node["FluxKontextMultiReferenceLatentMethod"]["reference_latents_method"]=="index_timestep_zero"
-        assert len([n for n in graph.values() if n["class_type"]=="LoraLoaderModelOnly"]) == 6
+        assert len([n for n in graph.values() if n["class_type"]=="LoraLoaderModelOnly"]) == 9
         assert "TextEncodeQwenImageEditPlus" in node and node["KSampler"]["denoise"] == 1
         thumbs = page.locator(".stylePhoto img")
         with page.expect_file_chooser() as pick:
@@ -161,7 +213,7 @@ def check(base, compact):
         assert not errors, errors
         browser.close()
         server.shutdown()
-        print("PASS custom sizes, reference image, six LoRA nodes, INT8 style, 1–6 references, removal, draft, NVFP4 mask ZIP")
+        print("PASS custom sizes, reference image, eight tuned LoRAs plus style, INT8 style, 1–6 references, removal, draft, NVFP4 mask ZIP")
 
 
 if __name__ == "__main__":

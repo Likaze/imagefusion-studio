@@ -1,4 +1,6 @@
 @import "tailwindcss" source(none);
+@import "@xyflow/react/dist/style.css";
+@import "./board.css";
 @import "./maintenance.css";
 @import "./queue.css";
 @import "./projects.css";
@@ -37,7 +39,7 @@ nav,
 header,
 .dimensions,
 article,
-.bottom small,
+.renderBottom small,
 .progress > div,
 .files > div,
 .spec > div {
@@ -56,7 +58,7 @@ button {
 button svg:not([size]),
 .filename svg,
 .info svg,
-.bottom svg,
+.renderBottom svg,
 .progress svg {
   width: 17px;
   height: 17px;
@@ -479,7 +481,7 @@ p {
   font-size: 12px;
   margin-top: 3px;
 }
-.bottom {
+.renderBottom {
   position: sticky;
   bottom: 0;
   padding: 16px clamp(20px, 2vw, 32px) 20px;
@@ -500,13 +502,13 @@ button.primary:hover:not(:disabled) {
   background: #095547;
   color: white;
 }
-.bottom small {
+.renderBottom small {
   margin-top: 13px;
   justify-content: center;
   gap: 6px;
   font-size: 12px;
 }
-.bottom small svg {
+.renderBottom small svg {
   width: 14px;
 }
 .drop,
@@ -793,7 +795,7 @@ progress {
   label {
     margin-top: 16px;
   }
-  .bottom {
+  .renderBottom {
     padding: 12px 20px;
   }
   .info {
@@ -880,7 +882,7 @@ progress {
   .files {
     font-size: 12px;
   }
-  .bottom {
+  .renderBottom {
     position: static;
   }
   .sheet {
@@ -1294,7 +1296,7 @@ summary {
 .night * {
   scrollbar-color: #455e56 transparent;
 }
-.night :is(header, aside, .bottom, .modal, article, .bordered, .sheet, .dock) {
+.night :is(header, aside, .renderBottom, .modal, article, .bordered, .sheet, .dock) {
   background: var(--paper);
   border-color: var(--edge);
 }
@@ -3139,3 +3141,72 @@ dialog.sizeDialog { margin:auto; max-width:min(94vw,400px); color:var(--ink); }
 
 .proMeta {display:grid;gap:4px;border-left:3px solid var(--teal);background:var(--light);margin:10px 0;padding:9px 12px;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
 .proMeta small,.refSettings small {overflow-wrap:anywhere;}
+
+.stylePhoto[draggable="true"] { cursor: grab; }
+.stylePhoto button.changeOne, .stylePhoto button.moveOne {
+  top:auto; bottom:3px; border-radius:6px; font-size:11px;
+}
+.stylePhoto button.changeOne { left:3px; right:auto; width:auto; padding:0 5px; }
+.stylePhoto button.moveOne { right:3px; font-size:16px; }
+.stylePhoto button.changeOne:hover, .stylePhoto button.moveOne:hover { background:var(--teal); }
+.gallerytools { flex-wrap:wrap; gap:8px; }
+.gallerytools .field { flex:1; min-width:160px; }
+.modelPicker .missingParts, .modelPicker .memoryNote { display:block; overflow-wrap:anywhere; line-height:1.5; }
+.modelPicker .missingParts { color:var(--teal); }
+
+.kreaBatch {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px;font-size:13px;margin:10px 0}
+.kreaBatch label {display:flex;align-items:center;gap:6px;margin:0}
+.animeMix {font-size:13px;margin:10px 0 14px}
+.animeMix summary {cursor:pointer;font-weight:600}
+.animeMix select,.kreaBatch select {background:transparent;color:inherit;border:1px solid #86999280;border-radius:7px;padding:5px}
+.animeMix select {display:block;width:100%;margin:6px 0}
+.animeMix small,.kreaBatch small {display:block;width:100%;line-height:1.55;font-size:12px;margin:4px 0;opacity:.82}
+.animeMix label {display:block;margin:8px 0}
+.animeMix button {width:100%;margin-top:5px}
+.nodeStage .boardMenu .taskHeading h1{display:none}
+.nodeStage .boardMenu .taskHeading .flowLaunch{background:#29423f;color:#b3f9e9}
+.nodeStage .boardMenu .taskHeading{margin:0;padding:0}
+.nodeStage .react-flow__attribution{background:#202b30}
+.nodeStage .react-flow__controls{border-radius:7px;overflow:hidden}
+.nodeStage .stepBody{max-height: min(425px, 55vh)}
+.nodeStage .stepBody .rack .stepMain{font-size:13px}
+.nodeStage .stepBody .rack{margin:0}
+.nodeStage .stepBody .rackButtons button{font-size:12px}
+.assistantMix{display:grid;gap:5px;margin-top:9px}
+.assistantMix select{width:100%;background:transparent;color:inherit}
+.rack .trialGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.trialGrid button{width:100%}
+.trialGrid small{overflow-wrap:anywhere}
+.nodeStage .boardMenu .taskHeading .flowLaunch svg{color:inherit}
+.rackHead{margin-bottom:8px}
+.stepBody .recipeBtn{align-self:flex-end;margin-bottom:-52px;z-index:1;height:40px}
+.stepBody:has(.recipeBtn) .rackHead span{display:none}
+.stepBody .rack>.stepMain,.assistantMix>.stepMain{width:100%}
+.stepBody .rack .track{background:#20272c}
+.stepBody .rack .track button:disabled{opacity:.5}
+.nodeStage .stepBody .trialGrid img{max-height:115px}
+.nodeStage .react-flow__node.dragging .stepBar{cursor:grabbing}
+@media(max-width:1100px){.shell header .tools .device{display:none}.shell header{padding:0 12px}.brand{font-size:16px}.quickMode{font-size:12px}}
+
+.deviceTip{display:flex;align-items:center;gap:8px;font-size:13px;line-height:1.6;margin:6px 0;color:var(--muted)}
+.deviceTip button{flex:none;color:var(--teal);font-size:12px}
+.importModel{margin:auto;width:min(480px,94vw);border-radius:18px;background:var(--paper,#fff);color:var(--ink);padding:24px;overflow-wrap:anywhere;max-height:90vh}
+.importModel::backdrop{background:#081b2180}
+.importModel header{display:flex;align-items:center;justify-content:space-between;font-size:18px}
+.importModel fieldset{min-width:0}
+.importModel label,.importModel input:not([hidden]){display:block;width:100%;border:1px dashed #819b99;border-radius:10px;padding:16px;cursor:pointer}
+.importModel button{padding:8px 12px;border:1px solid #879b9a60;border-radius:8px;margin:8px 6px 8px 0;font-size:14px}
+.importModel button:hover{background:#41b49927}
+.importModel p{font-size:14px;line-height:1.65;margin:10px 0}
+.importModel h3{font-weight:bold;margin-top:14px}
+.stepBody #mica-prompt{min-height:124px;flex-shrink:0;line-height:1.55;resize:vertical}.importModel header{height:auto;padding:0;border:0;background:transparent}
+.mixWindow{width:min(1050px,95vw);max-height:92vh}
+.mixWindow>.rackHead{position:sticky;top:-22px;padding:10px 0;background:#20282d;z-index:1}
+.mixColumns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+.mixColumns section{min-width:0}
+.mixColumns p{color:#c4d4d3;margin:16px 0;line-height:1.75}
+.mixColumns img{object-fit:contain;max-height:50vh;margin:auto}
+.singlePreview{max-height:68vh;object-fit:contain;margin:8px auto}
+.track input.preciseWeight,.stepBody .track input.preciseWeight[type=number]{width:78px;min-width:0;flex:none;background:#14191c;color:white;border:1px solid #49575c;padding:5px;border-radius:6px}
+@media(max-width:760px){.mixColumns{grid-template-columns:1fr}}
+@media(max-width:540px){.shell header .brand{font-size:0;gap:0}.shell header .tools{gap:0}.shell header .tools>.quickMode{white-space:nowrap}}

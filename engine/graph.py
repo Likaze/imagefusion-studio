@@ -27,7 +27,7 @@ SCALES = frozenset({"fast", "detail"})
 # A profile changes values on existing nodes, never node names or filenames.
 OPTIONS = {
     "anime": {"steps", "cfg", "sampler", "scheduler"},
-    "krea": {"steps", "sampler", "scheduler"},
+    "krea": {"expand", "steps", "sampler", "scheduler"},
     "fast": {"filter"},
     "detail": {"color"},
 }
@@ -45,13 +45,15 @@ def validate_tuning(key, tuning, refine=False):
     allowed_fields = OPTIONS[key] | ({"match"} if refine else set())
     if not isinstance(tuning, dict) or not tuning.keys() <= allowed_fields:
         raise ValueError("工作流参数与模型不匹配，请恢复默认")
+    if "expand" in tuning and type(tuning["expand"]) is not bool:
+        raise ValueError("提示词增强选项无效")
     for field, allowed in CHOICES.items():
         if field in tuning and tuning[field] not in allowed:
             raise ValueError("当前工作流不支持这个参数值")
     if "steps" in tuning:
         steps = tuning["steps"]
-        if type(steps) is not int or not 4 <= steps <= (
-            12 if refine else 40
+        if type(steps) is not int or not (1 if key=="krea" else 4) <= steps <= (
+            12 if refine else 10000 if key=="krea" else 40
         ):
             raise ValueError("采样步数超出可选范围")
     if "match" in tuning:
@@ -85,7 +87,7 @@ def quadrants(node, run_tile, latent, side):
     return merged
 
 
-def graph(key, job, image=None):
+def graph(key, job, image=None, *, tile_extent=None):
     nodes = {}
     areas = guidance.areas(job.get("areas"), key, job.get("refine"))
     guide = guidance.validate(job.get("guide"), key, image, job.get("refine"))
@@ -186,7 +188,9 @@ def graph(key, job, image=None):
         if key == "fast":
             model = node("UpscaleModelLoader", model_name=names[0])
             final = node("ImageUpscaleWithModel", upscale_model=model, image=src)
-            if factor != 4:
+            if tile_extent and tile_extent != (w, h):
+                final = scale(final, *tile_extent)
+            elif factor != 4:
                 final = scale(final, w, h)
         else:
             model = node("UNETLoader", unet_name=names[0], weight_dtype="default")
@@ -241,11 +245,20 @@ def graph(key, job, image=None):
                 "CLIPLoader", clip_name=names[1], type="krea2", device="default"
             )
             vae = node("VAELoader", vae_name=names[2])
+        if tuning.get("expand"):
+            # Use the unmodified Qwen encoder and deterministic decoding across a batch.
+            prompt = node("TextGenerateV2", clip=clip, max_length=512,
+                          sampling_mode="off", thinking=False, use_default_template=True,
+                          prompt=("Expand the following image description into one concise English "
+                                  "visual prompt. Keep every named subject, exact quoted text, "
+                                  "LoRA trigger word, style and composition. Add only consistent "
+                                  "lighting, texture and spatial detail. Return only the prompt.\n"
+                                  + prompt))
         stack = job.get("layers", [])
         if job.get("lora"):
             stack = [dict(file=job["lora"], strength=job.get("strength", 0.65))]
-        if len(stack) > (5 if key == "krea" else 3) or len({x["file"] for x in stack}) != len(stack):
-            raise ValueError("每个 LoRA 只选一次，Krea 最多五项，SDXL 最多三项")
+        if len(stack) > 64 or len({x["file"] for x in stack}) != len(stack):
+            raise ValueError("每个 LoRA 只选一次，每组最多 64 项")
         for layer in stack:
             # Previews can be exported before an engine is installed. Never let an
             # absolute machine path escape through the exported LoRA name.
@@ -259,8 +272,10 @@ def graph(key, job, image=None):
             if relative.name.lower() == STYLE_LORA:
                 raise ValueError("请在 Krea 参考图下选择「画风参考」，无需手动叠加专用 LoRA")
             strength = float(layer["strength"])
-            if not (-2 <= strength <= 2 if key == "krea" else 0 <= strength <= 1):
+            if not -2 <= strength <= 2:
                 raise ValueError("LoRA 权重超出范围")
+            if strength == 0:
+                continue
             if key == "anime":
                 model = node(
                     "LoraLoader",

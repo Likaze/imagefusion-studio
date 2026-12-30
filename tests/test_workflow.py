@@ -81,7 +81,7 @@ class Workflow(unittest.TestCase):
             ("anime", {"cfg": 0.9}),
             ("anime", {"sampler": "arbitrary"}),
             ("anime", {"scheduler": "bad"}),
-            ("krea", {"steps": 41}),
+            ("krea", {"steps": 10001}), ("krea", {"steps": 0}),
             ("krea", {"cfg": 1}),
             ("fast", {"color": "none"}),
             ("detail", {"filter": "area"}),

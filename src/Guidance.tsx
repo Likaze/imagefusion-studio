@@ -14,7 +14,7 @@ export type Guide = {
 export type Resources = Record<
   "checkpoint" | "control" | "adapter" | "vision",
   string[]
-> & { plugin: boolean };
+> & { plugin: boolean; external?:string; checkInfo?:Record<string,{kind:string;reason:string}> };
 export function Guidance({
   files,
   guide: g,

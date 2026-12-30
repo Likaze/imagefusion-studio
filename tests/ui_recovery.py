@@ -142,7 +142,7 @@ def check(base):
         for w, h in [(1366, 768), (1024, 600), (824, 540), (390, 740)]:
             page.set_viewport_size(dict(width=w, height=h))
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-            for button in (picker, page.locator("aside .bottom .primary")):
+            for button in (picker, page.locator("aside .renderBottom .primary")):
                 button.scroll_into_view_if_needed()
                 assert button.evaluate(
                     """b=>{const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}"""

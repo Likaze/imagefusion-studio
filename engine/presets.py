@@ -21,7 +21,7 @@ def text(s, limit):
     return s
 
 
-def normalize(item):
+def normalize(item, *, project=False):
     if not isinstance(item, dict) or item.get("key") not in ("anime", "krea"):
         raise ValueError("配方只适用于创作模型")
     key = item["key"]
@@ -48,9 +48,9 @@ def normalize(item):
         raise ValueError("重绘强度超出可选范围")
     seed = item.get("seed")
     layers = item.get("layers", [])
-    allowed = ROLES + (("叠加 4", "叠加 5") if key == "krea" else ())
+    allowed = ROLES + tuple(f"叠加 {i}" for i in range(4,65))
     if not isinstance(layers, list) or len(layers) > len(allowed):
-        raise ValueError("Krea 最多五项 LoRA，SDXL 最多三项")
+        raise ValueError("每组最多 64 项 LoRA")
     accepted = []
     roles = set()
     for layer in layers:
@@ -79,17 +79,22 @@ def normalize(item):
     areas = guidance.areas(item.get("areas"), key, refine)
     if areas:
         saved["areas"] = areas
-    guide = guidance.validate(item.get("guide"), key, True, refine)
+    guide = guidance.validate(item.get("guide"), key, True, refine, project=project)
     if guide:
         saved["guide"] = guide
     if seed is not None:
         saved["seed"] = seed
     # Validate the same parameter combinations as the worker. Building the
     # graph is pure and does not load or download weights.
+    # Validate the rest of a project while a vision encoder is still unselected.
+    preview = guide
+    if project and "adapter" in guide and "vision" not in guide:
+        preview = {k: v for k, v in guide.items() if k not in ("adapter", "combine")}
     graph(
         key,
         {
             **saved,
+            "guide": preview,
             "seed": 0 if seed is None else seed,
             "prompt": draft.strip() or "preview",
             "inputSize": [512, 512],

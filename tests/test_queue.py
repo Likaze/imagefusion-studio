@@ -124,3 +124,29 @@ class Scheduling(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.begin(dict(action="run", key="anime"))
         self.assertEqual(len(self.queue.waiting), 12)
+
+    def test_release_vram_only_stops_selected_job(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def hold(key, cfg, files, tick, record):
+            entered.set()
+            release.wait(3)
+            tick("running", 0, 0)
+
+        with patch.object(app, "process", hold):
+            ident = self.submit("active")
+            self.assertTrue(entered.wait(2))
+            self.submit("waiting")
+            with self.assertRaises(ValueError):
+                app.release_vram("different")
+            self.assertFalse(self.queue.paused)
+            self.assertFalse(app.stop.is_set())
+            state = app.release_vram(ident)
+            self.assertTrue(state["queue"]["paused"])
+            release.set()
+            self.wait()
+        self.assertEqual(app.job["state"], "cancelled")
+        self.assertEqual(len(self.queue.waiting), 1)
+        app.control(dict(op="resume"))
+        self.wait()
+        self.assertEqual([s for s, _ in self.calls], ["waiting"])

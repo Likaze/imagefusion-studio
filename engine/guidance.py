@@ -45,6 +45,8 @@ def plain(path, base):
 def catalog(base, default):
     resources = {}
     for field, folder in FOLDERS.items():
+        if field == "checkpoint":
+            continue
         root = base / "models" / folder
         resources[field] = (
             sorted(
@@ -59,6 +61,28 @@ def catalog(base, default):
             if plain(root, base)
             else []
         )
+    import model_library
+    extra = model_library.external(base)
+    info = {}
+    seen = {default.casefold()}
+    roots = [base / "models" / "checkpoints"]
+    if extra:
+        roots.append(Path(extra))
+    for root in roots:
+        if not plain(root,base if root==roots[0] else root.parent):
+            continue
+        try:
+            for file in sorted(root.glob("*.safetensors")):
+                key = file.name.casefold()
+                if key in seen or not valid(file.name) or not plain(file, root) or not file.is_file():
+                    continue
+                seen.add(key)
+                if file.stat().st_size:
+                    info[file.name] = model_library.inspect_file(file)
+        except OSError:
+            continue
+    resources.update(external=extra, checkInfo=info,
+                     checkpoint=[name for name,item in info.items() if not item["reason"]])
     init = base / "custom_nodes" / PLUGIN / "__init__.py"
     resources["plugin"] = plain(init, base) and init.is_file()
     return resources
@@ -71,7 +95,7 @@ def supports_group(key, guide):
     )
 
 
-def validate(value, key, reference, refine):
+def validate(value, key, reference, refine, *, project=False):
     if value is None or value == {}:
         return {}
     if key == "krea":
@@ -103,7 +127,7 @@ def validate(value, key, reference, refine):
             if not valid(value[field]):
                 raise ValueError("请选择模型目录内的 safetensors 文件名")
             result[field] = value[field]
-    if ("adapter" in result) != ("vision" in result):
+    if ("adapter" in result) != ("vision" in result) and not (project and "adapter" in result):
         raise ValueError("IP-Adapter 需要对应的 CLIP Vision")
     if "adapter" in result:
         combine = value.get("combine", "average")

@@ -52,7 +52,7 @@ const cache = new WeakMap<Photo, string>();
 // point and wand span on each keystroke and job progress update.
 const selections = new WeakMap<MaskDraft, number>();
 let sequence = 0;
-function selectionId(mask: MaskDraft | null) {
+export function selectionId(mask: MaskDraft | null) {
   if (!mask) return 0;
   if (!selections.has(mask)) selections.set(mask, ++sequence);
   return selections.get(mask);

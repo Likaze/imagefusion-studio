@@ -12,6 +12,7 @@ def bump(new):
         raise ValueError(new)
     old = json.loads((root / "package.json").read_text())["version"]
     for name in (
+        ".github/workflows/check.yml",
         "package.json",
         "package-lock.json",
         "engine/install.py",
