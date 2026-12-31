@@ -2812,7 +2812,9 @@ const actionBar=(<div className="renderBottom">
           stageWords(null);
         }}
       />
-      {page === "enhance" || create ? board ? <Board key={page} layout={layouts.current[page]} remember={layout=>{layouts.current[page]=layout}} title={create?"创作工作流":"增强工作流"} cards={boardCards} action={actionBar} panel={boardPanel} params={taskHeading}/> : (
+      {page === "enhance" || create ? board ? <Board key={page} layout={layouts.current[page]} remember={layout=>{layouts.current[page]=layout}} title={create?"创作工作流":"增强工作流"} cards={boardCards} action={actionBar} panel={boardPanel} params={<>{taskHeading}<button title="在本机浏览器打开 ComfyUI，可自由添加节点、连线、保存和运行" onClick={async()=>{
+        try {await call("native-editor",{});msg("正在打开本机节点编辑器。结束后关闭引擎控制台可释放显存。")} catch(e){err(e)}
+      }}>原生节点编辑器 ↗</button></>}/> : (
         <main>
           <section
             className={"work " + (drag ? "drag" : "")}

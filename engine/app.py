@@ -31,6 +31,7 @@ import presets
 import projects
 import guidance
 import model_library
+import native_editor
 import workflow
 from catalog import hints, preview_bytes, sizes
 from graph import PACKS, validate_tuning
@@ -910,6 +911,9 @@ class Handler(BaseHTTPRequestHandler):
                 with lock:
                     if data.get("id") == job.get("id"):
                         stop.set()
+                return self.send({})
+            if path == "native-editor":
+                native_editor.open_editor()
                 return self.send({})
             if path == "folder" and sys.platform == "win32":
                 os.startfile(
