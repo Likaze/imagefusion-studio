@@ -1,8 +1,8 @@
-"""Open the ComfyUI editor shipped with the installed desktop runtime."""
+"""Lifecycle of the loopback ComfyUI server used by the embedded editor."""
 import subprocess
 import sys
 import threading
-import webbrowser
+import time
 
 import run
 
@@ -11,22 +11,33 @@ _process = None
 _port = None
 
 
+def close_editor():
+    global _process
+    with _lock:
+        run.shutdown(_process)
+        _process = None
+
+
 def open_editor():
     global _process, _port
     if sys.platform != "win32" or not run.runtime_ready():
         raise ValueError("请先在 Windows 模型页安装本地 ComfyUI 引擎")
     with _lock:
-        if _process is not None and _process.poll() is None:
-            webbrowser.open(f"http://127.0.0.1:{_port}/")
-            return
-        number = run.port()
-        args = run.launch_options(number, False, False)
-        args.remove("--disable-auto-launch")
-        args.append("--auto-launch")
-        plugin = run.BASE / "custom_nodes" / run.guidance.PLUGIN / "__init__.py"
-        if plugin.is_file():
-            args.extend(["--whitelist-custom-nodes", run.guidance.PLUGIN])
-        _process = subprocess.Popen(
-            args, cwd=run.PORTABLE, creationflags=subprocess.CREATE_NEW_CONSOLE
-        )
-        _port = number
+        if _process is None or _process.poll() is not None:
+            _port = run.port()
+            args = run.launch_options(_port, False, False)
+            # Native mode follows the user's ComfyUI node installation.
+            args.remove("--disable-all-custom-nodes")
+            with (run.BASE / "native-editor.log").open("ab") as log:
+                _process = subprocess.Popen(args, cwd=run.PORTABLE, stdout=log,
+                                            stderr=log, creationflags=run.CREATE_FLAGS)
+        process, port = _process, _port
+    for _ in range(600):
+        if process.poll() is not None:
+            raise ValueError("原生引擎已退出，请查看 data/native-editor.log")
+        try:
+            run.api(port, "system_stats", timeout=1)
+            return {"port":port}
+        except OSError:
+            time.sleep(.3)
+    raise ValueError("引擎仍在启动，可稍后重试并查看 data/native-editor.log")

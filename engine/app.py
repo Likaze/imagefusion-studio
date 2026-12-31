@@ -671,7 +671,7 @@ class Handler(BaseHTTPRequestHandler):
             ("X-Frame-Options", "DENY"),
             (
                 "Content-Security-Policy",
-                "default-src 'self'; connect-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+                "default-src 'self'; connect-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
             ),
         ]:
             self.send_header(header, value)
@@ -913,7 +913,9 @@ class Handler(BaseHTTPRequestHandler):
                         stop.set()
                 return self.send({})
             if path == "native-editor":
-                native_editor.open_editor()
+                return self.send(native_editor.open_editor())
+            if path == "native-editor-stop":
+                native_editor.close_editor()
                 return self.send({})
             if path == "folder" and sys.platform == "win32":
                 os.startfile(
@@ -991,6 +993,7 @@ def main():
             except KeyboardInterrupt:
                 pass
             finally:
+                native_editor.close_editor()
                 windows.close()
                 with lock:
                     queue.closing = True

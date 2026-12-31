@@ -3210,3 +3210,8 @@ dialog.sizeDialog { margin:auto; max-width:min(94vw,400px); color:var(--ink); }
 .track input.preciseWeight,.stepBody .track input.preciseWeight[type=number]{width:78px;min-width:0;flex:none;background:#14191c;color:white;border:1px solid #49575c;padding:5px;border-radius:6px}
 @media(max-width:760px){.mixColumns{grid-template-columns:1fr}}
 @media(max-width:540px){.shell header .brand{font-size:0;gap:0}.shell header .tools{gap:0}.shell header .tools>.quickMode{white-space:nowrap}}
+.nativeCanvas:not([hidden]){position:fixed;inset:0;z-index:1000;background:#171b20;color:white;display:flex;flex-direction:column}
+.nativeCanvas>div{display:flex;align-items:center;gap:12px;padding:8px 14px;background:#252b31}
+.nativeCanvas strong{margin-right:auto}
+.nativeCanvas button{padding:6px 12px;border:1px solid #52616a;border-radius:8px}
+.nativeCanvas iframe{width:100%;flex:1;border:0;min-height:0}

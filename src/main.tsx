@@ -2306,6 +2306,18 @@ const actionBar=(<div className="renderBottom">
               )}
             </div>);
 
+  const [nativePort,setNativePort]=useState(0);
+  const [nativeVisible,showNative]=useState(false);
+  const [nativeBusy,setNativeBusy]=useState(false);
+  async function launchNative(){
+    if(nativePort){showNative(true);return}
+    setNativeBusy(true);
+    try {
+      const data=await call("native-editor",{});
+      if(!Number.isInteger(data.port)||data.port<1||data.port>65535) throw Error("无效的本机引擎端口");
+      setNativePort(data.port);showNative(true);
+    }catch(e){err(e)}finally{setNativeBusy(false)}
+  }
   const [wide,setWide]=useState(false);
   const [singlePic,setPreview]=useState<Pic|null>(null);
   const trialResults=<>
@@ -2661,6 +2673,12 @@ const actionBar=(<div className="renderBottom">
   return (
     <div className={"shell " + (dark ? "night" : "")}>
       {upload}
+      {!!nativePort&&<section className="nativeCanvas" hidden={!nativeVisible}>
+        <div><strong>ComfyUI · 原生节点画布</strong><button onClick={()=>showNative(false)}>返回工作室</button>
+        <button onClick={async()=>{if(!window.confirm("结束原生引擎会中断当前任务，请先保存工作流。继续吗？"))return;
+          try{await call("native-editor-stop",{});setNativePort(0);showNative(false)}catch(e){err(e)}}}>结束引擎</button></div>
+        <iframe title="ComfyUI 原生工作流" src={"http://127.0.0.1:"+nativePort+"/"} allow="clipboard-read; clipboard-write" allowFullScreen/>
+      </section>}
       {wide&&board&&create&&<StudioWindow title="LoRA 调音台" close={()=>setWide(false)}>
         <div className="mixColumns"><section>{mix}</section>
         <section><strong>试画对比</strong>{trialResults}
@@ -2812,9 +2830,7 @@ const actionBar=(<div className="renderBottom">
           stageWords(null);
         }}
       />
-      {page === "enhance" || create ? board ? <Board key={page} layout={layouts.current[page]} remember={layout=>{layouts.current[page]=layout}} title={create?"创作工作流":"增强工作流"} cards={boardCards} action={actionBar} panel={boardPanel} params={<>{taskHeading}<button title="在本机浏览器打开 ComfyUI，可自由添加节点、连线、保存和运行" onClick={async()=>{
-        try {await call("native-editor",{});msg("正在打开本机节点编辑器。结束后关闭引擎控制台可释放显存。")} catch(e){err(e)}
-      }}>原生节点编辑器 ↗</button></>}/> : (
+      {page === "enhance" || create ? board ? <Board key={page} layout={layouts.current[page]} remember={layout=>{layouts.current[page]=layout}} title={create?"创作工作流":"增强工作流"} cards={boardCards} action={actionBar} panel={boardPanel} params={<>{taskHeading}<button disabled={nativeBusy} onClick={launchNative}>{nativeBusy?"原生引擎启动中…":"原生节点画布"}</button></>}/> : (
         <main>
           <section
             className={"work " + (drag ? "drag" : "")}
@@ -3810,6 +3826,7 @@ const actionBar=(<div className="renderBottom">
               <>
                 <h2>从一张图片开始</h2>
                 <p>v2.1.4 最终版 · 此后原作者不再维护。欢迎按 MIT 许可 Fork 继续开发。</p>
+                <h3>专业版原生节点画布</h3><p>点「原生节点画布」在工作室内打开完整 ComfyUI。双击空白处查找节点，拖动端口连线。仅安装可信的自定义节点，它们会在本机执行。返回工作室会保留画布和任务，结束引擎前请保存工作流。</p>
                 <h3>01　打开图片</h3>
                 <p>
                   拖入或粘贴图片。选「提取描述」可接着选画风，选「用作参考」会保留部分原图构图。没有素材时，在创作页用「中文选词」写描述。
