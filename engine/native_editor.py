@@ -27,7 +27,9 @@ def open_editor():
             _port = run.port()
             args = run.launch_options(_port, False, False)
             # Native mode follows the user's ComfyUI node installation.
-            args.remove("--disable-all-custom-nodes")
+            for option in ("--disable-all-custom-nodes", "--offline", "--disable-metadata", "--cache-none"):
+                if option in args:
+                    args.remove(option)
             with (run.BASE / "native-editor.log").open("ab") as log:
                 _process = subprocess.Popen(args, cwd=run.PORTABLE, stdout=log,
                                             stderr=log, creationflags=run.CREATE_FLAGS)

@@ -3215,3 +3215,10 @@ dialog.sizeDialog { margin:auto; max-width:min(94vw,400px); color:var(--ink); }
 .nativeCanvas strong{margin-right:auto}
 .nativeCanvas button{padding:6px 12px;border:1px solid #52616a;border-radius:8px}
 .nativeCanvas iframe{width:100%;flex:1;border:0;min-height:0}
+.nativeCanvas[hidden]{display:none}
+.nativeCanvas>.nativeBar{flex-wrap:wrap;gap:6px;background:#161c20;border-bottom:1px solid #354045;padding:6px 12px}
+.nativeBar strong span{color:#83d6bf;font-size:12px;margin-left:6px}
+.nativeCanvas .nativeBar button{font-size:13px;border-color:transparent;padding:6px 10px}
+.nativeCanvas .nativeBar button:hover{background:#344348}
+.nativeCanvas .nativeBar button:first-of-type{color:#a5ecd5;background:#213d36}
+.nativeCanvas>p{margin:auto;color:#cbd7d9}
